@@ -1407,8 +1407,6 @@ class Room(Component):
                 int(eff_seconds),
                 float(priority),
                 force_off=force_off,
-                # One concrete pulse per plan, never accumulated energy debt.
-                accumulate=False,
                 **extra,
             )
             return True

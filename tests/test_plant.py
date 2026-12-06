@@ -91,9 +91,7 @@ class SystemTests(unittest.TestCase):
         plant = self.start()
         m = plant.components["fbh_manager"]
         for valve in ("switch.a", "switch.b"):
-            m.request_heat(
-                1, valve, 900, 2 if valve == "switch.a" else 1, accumulate=False
-            )
+            m.request_heat(1, valve, 900, 2 if valve == "switch.a" else 1)
         m._dispatch({})
         self.now += 4
         m._dispatch({})
@@ -115,22 +113,39 @@ class SystemTests(unittest.TestCase):
 
         plant.service = fail
         m = plant.components["fbh_manager"]
-        m.request_heat(1, "switch.a", 900, 1, accumulate=False)
+        m.request_heat(1, "switch.a", 900, 1)
         m._dispatch({})
         self.assertNotIn("switch/turn_on", self.calls)
 
     def test_unknown_valve_reserves_space_only_in_its_circuit(self):
         self.state("switch.a", "unavailable")
         m = self.start().components["fbh_manager"]
-        m.request_heat(1, "switch.b", 900, 3, accumulate=False)
-        m.request_heat(2, "switch.c", 900, 1, accumulate=False)
+        m.request_heat(1, "switch.b", 900, 3)
+        m.request_heat(2, "switch.c", 900, 1)
         m._dispatch({})
         self.assertEqual(self.calls, [("switch/turn_on", {"entity_id": "switch.c"})])
+
+    def test_replanning_a_running_pulse_requests_no_second_one(self):
+        plant = self.start()
+        m = plant.components["fbh_manager"]
+        m.request_heat(2, "switch.c", 900, 1)
+        m._dispatch({})
+        self.state("switch.c", "on", age=0)
+        plant.states = copy.deepcopy(self.states)
+        for _ in range(3):
+            self.now += 300
+            m.request_heat(2, "switch.c", 900, 1)
+            self.assertEqual(m.requests["switch.c"]["credit"], 0)
+            m._dispatch({})
+        self.assertEqual(
+            [x[0] for x in self.calls if x[0].startswith("switch/")],
+            ["switch/turn_on"],
+        )
 
     def test_software_pulse_ends_without_hardware_timer(self):
         plant = self.start()
         m = plant.components["fbh_manager"]
-        m.request_heat(2, "switch.c", 900, 1, accumulate=False)
+        m.request_heat(2, "switch.c", 900, 1)
         m._dispatch({})
         self.state("switch.c", "on", age=0)
         plant.states = copy.deepcopy(self.states)

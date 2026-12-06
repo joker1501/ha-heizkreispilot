@@ -59,7 +59,6 @@ class Manager(Component):
         self.open_delay_factor = max(
             0.0, min(1.0, float(self.args.get("open_delay_factor", 0.60)))
         )
-        self.hold_bonus = float(self.args.get("hold_priority_bonus", 0.5))
         self.starvation_bonus = float(self.args.get("starvation_bonus", 0.25))
         self._delay_map = {}
         self._delay_loaded = 0
@@ -261,9 +260,7 @@ class Manager(Component):
         valve_switch,
         effective_seconds,
         priority,
-        hold_active=False,
         force_off=False,
-        accumulate=True,
         extend=False,
     ):
         if self._stopping or not self.host.active:
@@ -287,24 +284,14 @@ class Manager(Component):
                 self._stop(valve, now, "explicit off / invalid input / overtemperature")
             self._wake()
             return
-        # Add only once per window; updates replace the not-yet-consumed share.
+        # A request describes one concrete pulse, not energy debt. Replanning an
+        # active pulse must never queue or re-arm another one.
         fresh = old and now < old["expires"]
-        credit = old["credit"] if fresh else 0
-        if not accumulate:
-            # Predictive requests describe one concrete pulse, not energy debt.
-            # Replanning an active pulse must never queue or re-arm another one.
-            credit = 0 if valve in self.active[c] else eff
-        elif fresh and old["window"] == window:
-            if self._last_start_window.get(valve) != window:
-                credit += eff - old["requested"]
-        else:
-            credit += eff
         waiting = old["waiting"] if fresh else now
         self.requests[valve] = dict(
             circuit=c,
-            credit=max(0, min(self.max_effective, credit)),
-            requested=eff,
-            priority=max(0, priority) + (self.hold_bonus if hold_active else 0),
+            credit=0 if valve in self.active[c] else eff,
+            priority=max(0, priority),
             expires=now + self.request_ttl,
             window=window,
             waiting=waiting,
