@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from homeassistant import bootstrap
+from homeassistant import bootstrap, runner
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import entity_registry as er
 
@@ -15,7 +15,7 @@ DOMAIN = "heizkreispilot"
 
 async def run(folder):
     hass = await bootstrap.async_setup_hass(
-        bootstrap.RuntimeConfig(config_dir=str(folder), skip_pip=True)
+        runner.RuntimeConfig(config_dir=str(folder), skip_pip=True)
     )
     assert hass is not None
     await hass.async_start()
@@ -97,4 +97,4 @@ if __name__ == "__main__":
             "homeassistant:\n  name: Test\n  time_zone: UTC\n  unit_system: metric\nhttp:\n  server_host: 127.0.0.1\n",
             encoding="utf-8",
         )
-        asyncio.run(run(folder))
+        asyncio.run(run(folder), loop_factory=runner.create_event_loop)
