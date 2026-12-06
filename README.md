@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.2.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.3.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -26,6 +26,22 @@ Unter **Vorhandener HA-Zeitplan** kannst du den Thermostat einer bestehenden Aut
 Über **Profile importieren** lassen sich im Beobachtungsmodus mehrere Raumprofile zum vorhandenen Eintrag hinzufügen. Bereits gespeicherte abweichende Profile werden beim Import gemeldet.
 
 Jedes Profil zeigt den berechneten Sollwert als Sensor sowie die Phase in seinen Attributen. Im Beobachtungsmodus werden ausschließlich Vorschläge berechnet. Aktive Profile setzen den Sollwert am Thermostat in den Betriebsarten Heizen oder Automatik und respektieren Aus. Der Thermostat regelt sein eigenes Ventil weiter. Externe Raumfühler-Kopplungen kannst du weiterverwenden. Vor Aktivierung sollten konkurrierende Zeitpläne für denselben Sollwert abgestimmt sein. Manuelle Sollwertänderungen am Thermostat werden im aktiven Profil wieder angeglichen. Der Heizkörper fordert keine Pumpe an.
+
+### Geräte, Boost und Fenster
+
+Öffne **Konfigurieren → Raumtemperaturen & Anwesenheit → Geräte, Boost & Fenster bearbeiten** und wähle den Raum. Die Sonderregeln gelten für Profile, deren Sollwert HeizkreisPilot berechnet. Profile mit externer Sollwertquelle können ihre vorhandene HA-Automation weiterverwenden.
+
+| Einstellung | Verhalten |
+|---|---|
+| Gerät oder Komfortsignal | Liefert bei Ein einen Komfortsollwert. Ein optionales Zeitfenster kann über Mitternacht reichen. |
+| Zeitboost | Ein Wechsel von Aus auf Ein startet den Timer. Ein weiterer Wechsel startet die volle Dauer erneut. Nach dem Ablauf gilt wieder das passende Raumprofil. |
+| Fensterkontakte | Ein offener Kontakt senkt nach der eingestellten Wartezeit auf den Lüftungssollwert. Nach dem Schließen wird neu entschieden. |
+| Zuhause und Gäste | Personen und ein gemeinsames Zuhause-Signal lassen sich kombinieren. Der Gastschalter hält den Raum im Zuhause-Betrieb. |
+| Wochenplan und Handbetrieb | Ein aktiver HA-Wochenplan liefert die eingestellte Temperatur oder die Zahl aus den Blockdaten unter `temperature` in °C. Ein Handschalter kann einen Zahlenhelfer als Sollwert wählen. |
+
+Ein offenes Fenster hat Vorrang. Danach folgen Zeitboost, Handsollwert, Abwesenheit, Gerätekomfort und Wochenplan. Während einer kurzen Auslösung oder nach Ablauf des Boosts berechnet die Integration das dann gültige Profil. Zeitboosts gelten bis zum Ende oder bis zum nächsten Integrationsneustart. Die laufende Heizungsanlage benötigt weiterhin pro Thermostat einen zuständigen Sollwertgeber.
+
+Auf der Profil-Geräteseite erscheinen **Profilsollwert**, **Grund für Sollwert** und bei eingerichtetem Boost **Boost endet**. Diese Entitäten lassen sich als native HA-Kacheln zu einem Dashboard hinzufügen. In den Sensorattributen stehen außerdem die verbleibenden Boost-Minuten und die Information, ob der Thermostat den Sollwert bestätigt hat.
 
 ## Ventile und Pumpen
 

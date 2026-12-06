@@ -5,6 +5,25 @@ import re
 
 DOMAIN = "heizkreispilot"
 ID = re.compile(r"[a-z0-9_]{1,80}\Z")
+SIGNAL_DOMAINS = ("binary_sensor", "input_boolean", "switch", "light")
+EXTRA_FIELDS = {
+    "home_signal",
+    "guest",
+    "schedule",
+    "scheduled",
+    "manual",
+    "manual_value",
+    "device",
+    "device_temp",
+    "device_start",
+    "device_end",
+    "boost",
+    "boost_temp",
+    "boost_minutes",
+    "windows",
+    "window_temp",
+    "window_minutes",
+}
 CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d\Z")
 
 
@@ -194,7 +213,10 @@ def validate(data):
         )
         require(
             set(rule)
-            <= {"name", "target", "home", "away", "people", "delay", "reference"},
+            <= (
+                {"name", "target", "home", "away", "people", "delay", "reference"}
+                | EXTRA_FIELDS
+            ),
             "invalid_profile",
         )
         require(
@@ -204,15 +226,48 @@ def validate(data):
         claim(entity(rule.get("target"), "climate"))
         if rule.get("reference"):
             entity(rule["reference"], "climate")
-            require(not rule.get("people"), "conflicting_profile")
+            require(
+                not rule.get("people") and not EXTRA_FIELDS.intersection(rule),
+                "conflicting_profile",
+            )
         number(rule.get("home"), 5, 35)
         people = rule.get("people", [])
         require(isinstance(people, list), "invalid_profile")
         for person in people:
             entity(person, "person")
-        if people:
+        if people or rule.get("home_signal"):
             number(rule.get("away"), 5, 35)
             number(rule.get("delay", 30), 0, 1440)
+        for key in ("home_signal", "guest", "manual", "device", "boost"):
+            if key in rule:
+                entity(rule[key], *SIGNAL_DOMAINS)
+        if "manual" in rule:
+            entity(rule.get("manual_value"), "input_number", "number")
+        if "schedule" in rule:
+            entity(rule["schedule"], "schedule")
+            number(rule.get("scheduled"), 5, 35)
+        if "device" in rule:
+            number(rule.get("device_temp"), 5, 35)
+            start, end = rule.get("device_start"), rule.get("device_end")
+            if start is not None or end is not None:
+                require(
+                    isinstance(start, str)
+                    and isinstance(end, str)
+                    and CLOCK.fullmatch(start)
+                    and CLOCK.fullmatch(end)
+                    and start != end,
+                    "invalid_time",
+                )
+        if "boost" in rule:
+            number(rule.get("boost_temp"), 5, 35)
+            number(rule.get("boost_minutes"), 1, 240, integer=True)
+        if "windows" in rule:
+            windows = rule["windows"]
+            require(isinstance(windows, list) and windows, "invalid_profile")
+            for window in windows:
+                entity(window, "binary_sensor")
+            number(rule.get("window_temp"), 5, 35)
+            number(rule.get("window_minutes", 1), 0, 30)
     targets = {rule["target"] for rule in profiles.values()}
     for rule in profiles.values():
         reference = rule.get("reference")

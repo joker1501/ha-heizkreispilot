@@ -151,6 +151,64 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["phase"], "source_paused")
         self.assertEqual(len(self.calls), 1)
 
+    async def test_room_priority_and_boost_expiry(self):
+        manager = self.rt.comfort
+        rule = {
+            "target": "climate.trv",
+            "home": 22.5,
+            "away": 22,
+            "delay": 0,
+            "home_signal": "input_boolean.home",
+            "guest": "input_boolean.guest",
+            "device": "input_boolean.cinema",
+            "device_temp": 25.5,
+            "device_start": "20:00",
+            "device_end": "22:00",
+            "manual": "input_boolean.hand",
+            "manual_value": "input_number.hand",
+            "boost": "switch.fan",
+            "boost_temp": 26,
+            "boost_minutes": 30,
+            "windows": ["binary_sensor.window"],
+            "window_temp": 12,
+            "window_minutes": 0,
+            "schedule": "schedule.room",
+            "scheduled": 23,
+        }
+        manager.rules = {"room": rule}
+        self.state("input_boolean.home", "off")
+        self.state("input_boolean.guest", "off")
+        self.assertEqual(manager.native_target("room", rule)[:2], ("away", 22))
+        self.state("input_boolean.guest", "on")
+        self.state("schedule.room", "on")
+        self.state("input_boolean.cinema", "on")
+        clock = datetime(2026, 12, 6, 21, tzinfo=timezone.utc)
+        path = manager.__class__.__module__
+        with patch(path + ".datetime") as dt:
+            dt.now.return_value = clock
+            self.assertEqual(manager.native_target("room", rule)[:2], ("device", 25.5))
+            dt.now.return_value = clock + timedelta(hours=1)
+            self.assertEqual(manager.native_target("room", rule)[:2], ("schedule", 23))
+        self.state("input_boolean.hand", "on")
+        self.state("input_number.hand", "24")
+        self.assertEqual(manager.native_target("room", rule)[:2], ("manual", 24))
+        old = types.SimpleNamespace(state="off")
+        new = types.SimpleNamespace(state="on", entity_id="switch.fan", attributes={})
+        with patch(path + ".time.time", return_value=1000):
+            manager.on_boost(
+                types.SimpleNamespace(data={"old_state": old, "new_state": new})
+            )
+            phase, value, details = manager.native_target("room", rule)
+            self.assertEqual(
+                (phase, value, details["boost_remaining_minutes"]), ("boost", 26, 30)
+            )
+            self.state("binary_sensor.window", "on")
+            self.assertEqual(manager.native_target("room", rule)[:2], ("window", 12))
+            self.state("binary_sensor.window", "off")
+            self.assertEqual(manager.native_target("room", rule)[:2], ("boost", 26))
+        with patch(path + ".time.time", return_value=2800):
+            self.assertEqual(manager.native_target("room", rule)[:2], ("manual", 24))
+
     async def test_stale_pending_plan_cannot_start_after_off(self):
         self.rt.controls["a"] = ("off", 22)
         with self.assertRaises(ValueError):

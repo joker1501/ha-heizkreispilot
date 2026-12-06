@@ -1,4 +1,6 @@
-from homeassistant.components.sensor import SensorEntity
+from datetime import datetime
+
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
@@ -12,7 +14,11 @@ async def async_setup_entry(hass, entry, async_add_entities):
         for key, item in rt.profile[group].items():
             entities.append(Status(rt, kind + "_" + key, item))
     for key, rule in rt.profile.get("comfort", {}).items():
-        entities.append(ComfortStatus(rt, "comfort_" + key, rule))
+        signal = "comfort_" + key
+        entities.append(ComfortStatus(rt, signal, rule))
+        entities.append(ComfortPhase(rt, signal, rule))
+        if rule.get("boost"):
+            entities.append(BoostEnd(rt, signal, rule))
     async_add_entities(entities)
 
 
@@ -79,3 +85,53 @@ class ComfortStatus(Status):
     @property
     def native_value(self):
         return self.rt.reports.get(self.key, {}).get("target_celsius")
+
+
+class ComfortPhase(Status):
+    """Reason for the effective target, suitable for a dashboard tile."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [
+        "starting",
+        "fixed",
+        "home",
+        "away",
+        "waiting",
+        "unknown",
+        "guest",
+        "device",
+        "boost",
+        "window",
+        "manual",
+        "manual_unavailable",
+        "schedule",
+        "external",
+        "source_paused",
+        "source_unavailable",
+        "error",
+    ]
+
+    def __init__(self, rt, key, rule):
+        super().__init__(rt, key, rule)
+        self._attr_unique_id = f"{rt.entry.entry_id}_{key}_phase"
+        self._attr_translation_key = "comfort_phase"
+
+    @property
+    def native_value(self):
+        return self.rt.reports.get(self.key, {}).get("phase", "starting")
+
+
+class BoostEnd(Status):
+    """Timestamp for the end of the current timed boost."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, rt, key, rule):
+        super().__init__(rt, key, rule)
+        self._attr_unique_id = f"{rt.entry.entry_id}_{key}_boost_end"
+        self._attr_translation_key = "boost_end"
+
+    @property
+    def native_value(self):
+        value = self.rt.reports.get(self.key, {}).get("boost_ends_at")
+        return datetime.fromisoformat(value) if value else None

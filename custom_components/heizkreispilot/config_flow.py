@@ -14,7 +14,15 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector as sel
 from homeassistant.helpers import entity_registry as er
 
-from .layout import DOMAIN, blank, input_ids, validate, valves_for
+from .layout import (
+    DOMAIN,
+    EXTRA_FIELDS,
+    SIGNAL_DOMAINS,
+    blank,
+    input_ids,
+    validate,
+    valves_for,
+)
 
 
 def entity(*domains):
@@ -143,7 +151,7 @@ class Options(config_entries.OptionsFlow):
         if not self.active:
             options.append("comfort_import")
         if self.profile.get("comfort"):
-            options.extend(["comfort_edit", "comfort_remove"])
+            options.extend(["comfort_edit", "comfort_rules_pick", "comfort_remove"])
         return self.async_show_menu(step_id="comfort_menu", menu_options=options)
 
     async def async_step_comfort_import(self, user_input=None):
@@ -207,6 +215,90 @@ class Options(config_entries.OptionsFlow):
         self.key = user_input["item"]
         return await self.async_step_comfort()
 
+    async def async_step_comfort_rules_pick(self, user_input=None):
+        if user_input is None:
+            return self.comfort_picker("comfort_rules_pick")
+        self.key = user_input["item"]
+        return await self.async_step_comfort_rules()
+
+    async def async_step_comfort_rules(self, user_input=None):
+        item = self.profile["comfort"][self.key]
+        error = None
+        if user_input is not None:
+            data = deepcopy(dict(self.profile))
+            rule = {k: v for k, v in item.items() if k not in EXTRA_FIELDS}
+            groups = {
+                "home_signal": ("away", "delay"),
+                "guest": (),
+                "schedule": ("scheduled",),
+                "manual": ("manual_value",),
+                "device": ("device_temp", "device_start", "device_end"),
+                "boost": ("boost_temp", "boost_minutes"),
+                "windows": ("window_temp", "window_minutes"),
+            }
+            for field, companions in groups.items():
+                if user_input.get(field):
+                    rule[field] = user_input[field]
+                    rule.update(
+                        {
+                            k: user_input[k]
+                            for k in companions
+                            if k in user_input and user_input[k] != ""
+                        }
+                    )
+            data["comfort"][self.key] = rule
+            try:
+                return self.save(data, self.active)
+            except ValueError as exc:
+                error = str(exc)
+        signal = entity(*SIGNAL_DOMAINS)
+        fields = [
+            ("home_signal", signal, False),
+            ("away", number(5, 35, 0.1), False),
+            ("delay", number(0, 1440), False),
+            ("guest", signal, False),
+            ("schedule", entity("schedule"), False),
+            ("scheduled", number(5, 35, 0.1), False),
+            ("manual", signal, False),
+            ("manual_value", entity("input_number", "number"), False),
+            ("device", signal, False),
+            ("device_temp", number(5, 35, 0.1), False),
+            ("device_start", str, False),
+            ("device_end", str, False),
+            ("boost", signal, False),
+            ("boost_temp", number(5, 35, 0.1), False),
+            ("boost_minutes", number(1, 240), False),
+            (
+                "windows",
+                sel.EntitySelector(
+                    sel.EntitySelectorConfig(domain="binary_sensor", multiple=True)
+                ),
+                False,
+            ),
+            ("window_temp", number(5, 35, 0.1), False),
+            ("window_minutes", number(0, 30), False),
+        ]
+        return form(
+            self,
+            "comfort_rules",
+            fields,
+            user_input
+            if user_input is not None
+            else {
+                "away": 19,
+                "delay": 30,
+                "scheduled": 23,
+                "device_temp": 23,
+                "boost_temp": 25,
+                "boost_minutes": 30,
+                "window_temp": 12,
+                "window_minutes": 1,
+                **item,
+            },
+            error,
+            item["name"],
+        )
+
     async def async_step_comfort_remove(self, user_input=None):
         if user_input is None:
             return self.comfort_picker("comfort_remove")
@@ -231,8 +323,11 @@ class Options(config_entries.OptionsFlow):
         error = None
         if user_input is not None:
             data = deepcopy(dict(self.profile))
-            rule = dict(user_input)
-            if not rule.get("people"):
+            rule = {
+                **{k: item[k] for k in EXTRA_FIELDS | {"away", "delay"} if k in item},
+                **user_input,
+            }
+            if not rule.get("people") and not rule.get("home_signal"):
                 rule.pop("away", None)
                 rule.pop("delay", None)
             state = self.hass.states.get(rule["target"])

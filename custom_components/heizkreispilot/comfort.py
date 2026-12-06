@@ -1,14 +1,19 @@
 """Room setpoint profiles shared by native room thermostats and external TRVs."""
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 import logging
 import math
 import time
 
 from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.dispatcher import async_dispatcher_send
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.core import callback
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 _LOGGER = logging.getLogger(__name__)
@@ -16,7 +21,7 @@ _LOGGER = logging.getLogger(__name__)
 
 def presence(rule, states, now, since):
     """Require continuous, known absence before lowering the room target."""
-    if not rule.get("people"):
+    if not states:
         return "fixed", None
     if "home" in states:
         return "home", None
@@ -28,12 +33,18 @@ def presence(rule, states, now, since):
     return "away", since
 
 
+def in_window(clock, start, end):
+    return start <= clock < end if start < end else clock >= start or clock < end
+
+
 class ComfortProfiles:
     def __init__(self, runtime):
         self.rt = runtime
         self.rules = runtime.profile.get("comfort", {})
         self.since = {}
         self.last = {}
+        self.open_since = {}
+        self.boost_end = {}
         self.lock = asyncio.Lock()
 
     def start(self):
@@ -43,6 +54,100 @@ class ComfortProfiles:
                     self.rt.hass, self.update, timedelta(seconds=15)
                 )
             )
+
+        triggers = {rule["boost"] for rule in self.rules.values() if rule.get("boost")}
+        if triggers:
+            self.rt.unsubs.append(
+                async_track_state_change_event(
+                    self.rt.hass, list(triggers), self.on_boost
+                )
+            )
+
+    @callback
+    def on_boost(self, event):
+        old = event.data["old_state"]
+        new = event.data["new_state"]
+        if not old or not new or old.state != "off" or new.state != "on":
+            return
+        if new.attributes.get("restored"):
+            return
+        for key, rule in self.rules.items():
+            if rule.get("boost") == new.entity_id:
+                self.boost_end[key] = time.time() + 60 * rule["boost_minutes"]
+
+    def read(self, entity_id):
+        state = self.rt.hass.states.get(entity_id) if entity_id else None
+        return state if state and not state.attributes.get("restored") else None
+
+    def signal_state(self, entity_id):
+        state = self.read(entity_id)
+        return state.state if state else None
+
+    def native_target(self, key, rule):
+        people = [self.signal_state(p) for p in rule.get("people", [])]
+        if rule.get("home_signal"):
+            signal = self.signal_state(rule["home_signal"])
+            people.append({"on": "home", "off": "not_home"}.get(signal))
+        guest = self.signal_state(rule.get("guest"))
+        if guest == "on":
+            people.append("home")
+        elif people and rule.get("guest") and guest != "off":
+            people.append(None)
+        now = time.monotonic()
+        phase, self.since[key] = presence(rule, people, now, self.since.get(key))
+        if guest == "on":
+            phase = "guest"
+
+        boost_end = self.boost_end.get(key, 0)
+        remaining = boost_end - time.time()
+        boost_report = {}
+        if remaining > 0:
+            boost_report = {
+                "boost_ends_at": datetime.fromtimestamp(
+                    boost_end, timezone.utc
+                ).isoformat(),
+                "boost_remaining_minutes": math.ceil(remaining / 60),
+            }
+        else:
+            self.boost_end.pop(key, None)
+
+        windows = [self.signal_state(w) for w in rule.get("windows", [])]
+        if "on" in windows:
+            since = self.open_since.setdefault(key, now)
+            if now - since >= 60 * rule.get("window_minutes", 1):
+                return "window", rule["window_temp"], boost_report
+        else:
+            self.open_since.pop(key, None)
+        if remaining > 0:
+            return "boost", rule["boost_temp"], boost_report
+        if self.signal_state(rule.get("manual")) == "on":
+            try:
+                target = float(self.signal_state(rule["manual_value"]))
+            except (TypeError, ValueError):
+                return "manual_unavailable", None, {}
+            return (
+                ("manual", target, {})
+                if 5 <= target <= 35
+                else ("manual_unavailable", None, {})
+            )
+        if phase in ("unknown", "waiting"):
+            return phase, None, {}
+        if phase == "away":
+            return phase, rule["away"], {}
+        if self.signal_state(rule.get("device")) == "on":
+            start = rule.get("device_start")
+            clock = datetime.now(ZoneInfo(self.rt.hass.config.time_zone)).strftime(
+                "%H:%M"
+            )
+            if not start or in_window(clock, start, rule["device_end"]):
+                return "device", rule["device_temp"], {}
+        schedule = self.read(rule.get("schedule"))
+        if schedule and schedule.state == "on":
+            target = schedule.attributes.get("temperature")
+            if type(target) not in (int, float) or not 5 <= target <= 35:
+                target = rule["scheduled"]
+            return "schedule", target, {}
+        return phase, rule["home"], {}
 
     async def stop(self):
         async with self.lock:
@@ -67,14 +172,7 @@ class ComfortProfiles:
 
     async def apply(self, key, rule):
         hass = self.rt.hass
-        people = [hass.states.get(p) for p in rule.get("people", [])]
-        states = [
-            p.state if p and not p.attributes.get("restored") else None for p in people
-        ]
-        phase, self.since[key] = presence(
-            rule, states, time.monotonic(), self.since.get(key)
-        )
-        report = {"phase": phase, "thermostat": rule["target"]}
+        report = {"thermostat": rule["target"]}
         reference = rule.get("reference")
         if reference:
             source = hass.states.get(reference)
@@ -95,10 +193,11 @@ class ComfortProfiles:
             report.update(phase="external", target_celsius=target)
             if reference == rule["target"]:
                 return dict(report, output="managed_externally")
-        elif phase in ("unknown", "waiting"):
-            return report
         else:
-            target = rule["away" if phase == "away" else "home"]
+            phase, target, details = self.native_target(key, rule)
+            report.update(phase=phase, **details)
+            if target is None:
+                return report
         report["target_celsius"] = target
         if not self.rt.active:
             return report

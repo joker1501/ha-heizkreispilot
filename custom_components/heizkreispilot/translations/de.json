@@ -124,7 +124,8 @@
           "comfort_add": "Profil anlegen",
           "comfort_edit": "Raumprofil bearbeiten",
           "comfort_remove": "Profil entfernen",
-          "comfort_import": "Profile importieren"
+          "comfort_import": "Profile importieren",
+          "comfort_rules_pick": "Geräte, Boost & Fenster bearbeiten"
         }
       },
       "comfort_edit": {
@@ -165,6 +166,36 @@
         "data": {
           "file": "Profildatei (.json)"
         }
+      },
+      "comfort_rules_pick": {
+        "title": "Geräte, Boost & Fenster bearbeiten",
+        "data": {
+          "item": "Raum und Thermostat"
+        }
+      },
+      "comfort_rules": {
+        "title": "Geräte, Boost & Fenster bearbeiten",
+        "description": "{detail} · Fenster hat Vorrang, danach Boost, Handbetrieb, Abwesenheit, Gerät und Wochenplan. Uhrzeiten als HH:MM; ohne Uhrzeiten gilt das Gerätesignal ganztägig.",
+        "data": {
+          "home_signal": "Gemeinsames Zuhause-Signal",
+          "away": "Abwesend (°C)",
+          "delay": "Wartezeit vor Absenkung (Minuten)",
+          "guest": "Gastmodus-Signal",
+          "schedule": "HA-Wochenplan",
+          "scheduled": "Temperatur bei aktivem Wochenplan (°C)",
+          "manual": "Schalter für Handsollwert",
+          "manual_value": "Zahlenhelfer für Handsollwert (°C)",
+          "device": "Gerät oder Komfortsignal",
+          "device_temp": "Komforttemperatur bei Gerät an (°C)",
+          "device_start": "Komfort ab (HH:MM)",
+          "device_end": "Komfort bis (HH:MM)",
+          "boost": "Boost-Auslöser (Aus → Ein)",
+          "boost_temp": "Boost-Temperatur (°C)",
+          "boost_minutes": "Boost-Dauer (Minuten)",
+          "windows": "Fensterkontakte",
+          "window_temp": "Temperatur beim Lüften (°C)",
+          "window_minutes": "Wartezeit bei offenem Fenster (Minuten)"
+        }
       }
     },
     "error": {
@@ -182,7 +213,7 @@
       "bindings_missing": "Zuordnungen oder Aktionsdienst prüfen. {detail}",
       "in_use": "Der Eintrag wird noch verwendet.",
       "heat_target": "Wähle einen verfügbaren Thermostat mit Heizfunktion.",
-      "conflicting_profile": "Die Quelle darf kein anderes Profilziel sein. Personen und externe Quelle bitte getrennt verwenden."
+      "conflicting_profile": "Ein Profil mit externer Sollwertquelle kann keine eigenen Regeln haben. Die Quelle darf kein anderes Profilziel sein."
     }
   },
   "entity": {
@@ -205,6 +236,31 @@
       },
       "comfort_target": {
         "name": "Profilsollwert"
+      },
+      "comfort_phase": {
+        "name": "Grund für Sollwert",
+        "state": {
+          "starting": "Startet",
+          "fixed": "Konstant",
+          "home": "Zuhause",
+          "away": "Abwesend",
+          "waiting": "Absenkung wartet",
+          "unknown": "Anwesenheit unklar",
+          "guest": "Gastmodus",
+          "device": "Gerätekomfort",
+          "boost": "Zeitboost",
+          "window": "Fenster offen",
+          "manual": "Handbetrieb",
+          "manual_unavailable": "Handsollwert ungültig",
+          "schedule": "Wochenplan",
+          "external": "Externe Regel",
+          "source_paused": "Externe Regel pausiert",
+          "source_unavailable": "Externe Quelle nicht verfügbar",
+          "error": "Fehler"
+        }
+      },
+      "boost_end": {
+        "name": "Boost endet"
       }
     }
   }

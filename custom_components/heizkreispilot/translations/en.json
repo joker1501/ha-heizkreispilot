@@ -124,7 +124,8 @@
           "comfort_add": "Add profile",
           "comfort_edit": "Edit room profile",
           "comfort_remove": "Remove profile",
-          "comfort_import": "Import profiles"
+          "comfort_import": "Import profiles",
+          "comfort_rules_pick": "Edit devices, boost & windows"
         }
       },
       "comfort_edit": {
@@ -165,6 +166,36 @@
         "data": {
           "file": "Profile file (.json)"
         }
+      },
+      "comfort_rules_pick": {
+        "title": "Edit devices, boost & windows",
+        "data": {
+          "item": "Room and thermostat"
+        }
+      },
+      "comfort_rules": {
+        "title": "Edit devices, boost & windows",
+        "description": "{detail} · Window takes priority, followed by boost, manual mode, absence, device and schedule. Enter times as HH:MM; a device without times applies all day.",
+        "data": {
+          "home_signal": "Shared home signal",
+          "away": "Away (°C)",
+          "delay": "Time before setback (minutes)",
+          "guest": "Guest mode signal",
+          "schedule": "HA schedule",
+          "scheduled": "Temperature while schedule is on (°C)",
+          "manual": "Manual target switch",
+          "manual_value": "Manual target number helper (°C)",
+          "device": "Device or comfort signal",
+          "device_temp": "Temperature when device is on (°C)",
+          "device_start": "Comfort starts (HH:MM)",
+          "device_end": "Comfort ends (HH:MM)",
+          "boost": "Boost trigger (off → on)",
+          "boost_temp": "Boost temperature (°C)",
+          "boost_minutes": "Boost duration (minutes)",
+          "windows": "Window contacts",
+          "window_temp": "Temperature while airing (°C)",
+          "window_minutes": "Open-window delay (minutes)"
+        }
       }
     },
     "error": {
@@ -182,7 +213,7 @@
       "bindings_missing": "Check missing bindings or service. {detail}",
       "in_use": "The item is still in use.",
       "heat_target": "Choose an available thermostat that supports heating.",
-      "conflicting_profile": "A source cannot be another profile target. Use either people or an external source."
+      "conflicting_profile": "A profile with an external source cannot have its own rules. A source cannot be another profile target."
     }
   },
   "entity": {
@@ -205,6 +236,31 @@
       },
       "comfort_target": {
         "name": "Profile target"
+      },
+      "comfort_phase": {
+        "name": "Target reason",
+        "state": {
+          "starting": "Starting",
+          "fixed": "Fixed",
+          "home": "Home",
+          "away": "Away",
+          "waiting": "Waiting to set back",
+          "unknown": "Presence unknown",
+          "guest": "Guest mode",
+          "device": "Device comfort",
+          "boost": "Timed boost",
+          "window": "Window open",
+          "manual": "Manual",
+          "manual_unavailable": "Manual target invalid",
+          "schedule": "Schedule",
+          "external": "External rule",
+          "source_paused": "External rule paused",
+          "source_unavailable": "External source unavailable",
+          "error": "Error"
+        }
+      },
+      "boost_end": {
+        "name": "Boost ends"
       }
     }
   }
