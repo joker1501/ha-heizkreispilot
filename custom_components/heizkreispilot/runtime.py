@@ -21,6 +21,8 @@ from .plant import Plant
 from .comfort import ComfortProfiles
 
 _LOGGER = logging.getLogger(__name__)
+# Learned models, pulse state and logs of every installation, one folder per entry.
+DATA_DIR = "heizkreispilot_data"
 
 
 def celsius(value, unit):
@@ -94,7 +96,7 @@ class Runtime:
         self.hass, self.entry = hass, entry
         self.profile = entry.options.get("profile", entry.data["profile"])
         self.active = bool(entry.options.get("active", False))
-        self.root = Path(hass.config.path("heizkreispilot_data", entry.entry_id))
+        self.root = Path(hass.config.path(DATA_DIR, entry.entry_id))
         self.ids = input_ids(self.profile)
         self.temps = {r["sensor"] for r in self.profile["rooms"].values()} | {
             self.profile.get("outdoor"),

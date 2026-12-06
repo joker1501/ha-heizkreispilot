@@ -6,6 +6,14 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .layout import DOMAIN
 
+RADIATOR = (
+    "radiator_control",
+    "radiator_room_celsius",
+    "radiator_head_celsius",
+    "radiator_command_celsius",
+    "radiator_sensor_feed",
+)
+
 
 async def async_setup_entry(hass, entry, async_add_entities):
     rt = entry.runtime_data
@@ -27,6 +35,21 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class Status(SensorEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
+    # Shown live but kept out of the database: forecasts and pump readings
+    # change with almost every update and would store a new attribute set each time.
+    _unrecorded_attributes = frozenset(
+        {
+            "predicted_min",
+            "predicted_max",
+            "requested_seconds",
+            "wait_seconds",
+            "feedback",
+            "tout",
+            "tflow",
+            "c_out",
+            "c_flow",
+        }
+    )
 
     def __init__(self, rt, key, item):
         self.rt, self.key, self.item = rt, key, item
@@ -76,7 +99,12 @@ class Status(SensorEntity):
 
 
 class ComfortStatus(Status):
-    """Calculated profile target is available even in observation mode."""
+    """Calculated profile target is available even in observation mode.
+
+    Only this sensor carries the profile attributes; the radiator details sit on
+    RadiatorTarget, so a new room reading does not rewrite the profile target."""
+
+    _unrecorded_attributes = frozenset({"boost_remaining_minutes"})
 
     def __init__(self, rt, key, rule):
         super().__init__(rt, key, rule)
@@ -87,6 +115,14 @@ class ComfortStatus(Status):
     @property
     def native_value(self):
         return self.rt.reports.get(self.key, {}).get("target_celsius")
+
+    @property
+    def extra_state_attributes(self):
+        report = self.rt.reports.get(self.key, {})
+        return {
+            "active_control": self.rt.active,
+            **{k: v for k, v in report.items() if k not in RADIATOR},
+        }
 
 
 class ComfortPhase(Status):
@@ -122,6 +158,10 @@ class ComfortPhase(Status):
     def native_value(self):
         return self.rt.reports.get(self.key, {}).get("phase", "starting")
 
+    @property
+    def extra_state_attributes(self):
+        return None
+
 
 class BoostEnd(Status):
     """Timestamp for the end of the current timed boost."""
@@ -138,9 +178,18 @@ class BoostEnd(Status):
         value = self.rt.reports.get(self.key, {}).get("boost_ends_at")
         return datetime.fromisoformat(value) if value else None
 
+    @property
+    def extra_state_attributes(self):
+        return None
+
 
 class RadiatorTarget(ComfortStatus):
     """Report the adjusted thermostat command separately from the room setpoint."""
+
+    # Readings that follow every sensor update stay live-only.
+    _unrecorded_attributes = frozenset(
+        {"radiator_room_celsius", "radiator_head_celsius"}
+    )
 
     def __init__(self, rt, key, rule):
         super().__init__(rt, key, rule)
@@ -150,3 +199,11 @@ class RadiatorTarget(ComfortStatus):
     @property
     def native_value(self):
         return self.rt.reports.get(self.key, {}).get("radiator_command_celsius")
+
+    @property
+    def extra_state_attributes(self):
+        report = self.rt.reports.get(self.key, {})
+        return {
+            "active_control": self.rt.active,
+            **{k: report[k] for k in RADIATOR if k in report},
+        }

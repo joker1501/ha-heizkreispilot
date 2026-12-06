@@ -205,12 +205,39 @@ async def run(folder):
         )
         assert float(hass.states.get(command).state) > 21
         assert hass.states.get("climate.test_radiator").attributes["temperature"] == 19
+        # Profile attributes sit on the target sensor only, radiator details on the
+        # corrected command; values that follow every reading are not recorded.
+        target = next(
+            row.entity_id
+            for row in configured
+            if row.unique_id == f"{entry.entry_id}_comfort_{radiator_key}_status"
+        )
+        target_state, command_state = hass.states.get(target), hass.states.get(command)
+        assert target_state.attributes["phase"] and not any(
+            key.startswith("radiator_") for key in target_state.attributes
+        ), target_state
+        assert command_state.attributes["radiator_room_celsius"] == 18, command_state
+        assert {"radiator_room_celsius", "radiator_head_celsius"} <= (
+            command_state.state_info["unrecorded_attributes"]
+        )
+        assert "phase" not in hass.states.get(phase).attributes
+        room_state = next(
+            hass.states.get(row.entity_id)
+            for row in configured
+            if row.unique_id.endswith("_status") and "_room_" in row.unique_id
+        )
+        assert "predicted_min" in room_state.state_info["unrecorded_attributes"]
         diagnostics = importlib.import_module(f"custom_components.{DOMAIN}.diagnostics")
         report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         json.dumps(report)
         assert set(report["models"]) == set(entry.options["profile"]["rooms"])
         assert report["active"] is False and report["reports"]
-        assert await hass.config_entries.async_unload(entry.entry_id)
+        store = Path(hass.config.path("heizkreispilot_data"))
+        assert (store / entry.entry_id / "delays.json").exists()
+        assert (await hass.config_entries.async_remove(entry.entry_id))[
+            "require_restart"
+        ] is False
+        assert not store.exists(), list(store.iterdir())
         assert not warnings.messages, warnings.messages
     finally:
         await hass.async_stop()
