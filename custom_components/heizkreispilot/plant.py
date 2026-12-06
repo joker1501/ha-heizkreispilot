@@ -100,6 +100,7 @@ class Plant(Engine):
             "fbh_manager",
             dict(
                 valve_circuits=binding,
+                valve_names={r["valve"]: r["name"] for r in rooms.values()},
                 parallel=parallel,
                 notify_enabled=self.active,
                 delay_file=str(delay_path),
@@ -125,6 +126,7 @@ class Plant(Engine):
             args = dict(
                 **common,
                 circuit=int(r["circuit"]),
+                room_name=r["name"],
                 room_temp=r["sensor"],
                 valve_switch=r["valve"],
                 climate_entity=r.get("source") or "local." + key,

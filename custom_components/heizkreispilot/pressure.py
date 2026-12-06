@@ -33,6 +33,7 @@ class PressurePump(Component):
     def initialize(self):
         a = self.args
         self.dry_run = bool(a.get("dry_run", True))
+        self.label = f"Pumpe {a['name']}" if a.get("name") else "Grundfos ALPHA3"
         self.valves = list(a.get("valves") or [])
         if not self.valves:
             raise ValueError(
@@ -260,7 +261,7 @@ class PressurePump(Component):
             if now - self._unreachable_since >= self.unreachable_alarm:
                 self._notify(
                     "unreachable",
-                    "Grundfos ALPHA3 ist seit über 30 min nicht erreichbar (Bluetooth). "
+                    f"{self.label} ist seit über 30 min nicht erreichbar (Bluetooth). "
                     "Die Pumpe läuft mit ihrem letzten Sollwert weiter.",
                 )
             return "Pumpe nicht erreichbar"
@@ -287,7 +288,7 @@ class PressurePump(Component):
                     self._failures = 0
                     self._notify(
                         "write",
-                        f"Sollwert {want:.1f} m konnte {self.fail_alarm}x nicht an die ALPHA3 übertragen werden "
+                        f"Sollwert {want:.1f} m konnte {self.fail_alarm}x nicht an {self.label} übertragen werden "
                         f"(Bluetooth). Nächster Versuch in {pause // 60} min.",
                     )
         if not self.dry_run and self._verify is None and pump["setpoint"] is not None:

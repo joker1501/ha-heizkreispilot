@@ -588,6 +588,8 @@ class Room(Component):
         )
         self.cold_alarm_min_rise = float(self.args.get("cold_alarm_min_rise", 0.15))
         self.room_key = str(self.name).removeprefix("fbh_ki_")
+        # Notification IDs keep the stable key; the text names the room.
+        self.room_name = str(self.args.get("room_name") or self.room_key)
         self._sensor_seen = None
         self._sensor_good_at = None
         self._sensor_bad_since = None
@@ -1089,7 +1091,7 @@ class Room(Component):
         )
         self._notify(
             "sensor",
-            f"{self.room_key}: Raumsensor {self.room_temp} {text}.{last} {action}",
+            f"{self.room_name}: Raumsensor {self.room_temp} {text}.{last} {action}",
         )
 
     def _sensor_ok(self, T, SP, now):
@@ -1133,7 +1135,7 @@ class Room(Component):
                 if T - ref < self.cold_alarm_min_rise:
                     self._notify(
                         "cold",
-                        f"{self.room_key}: seit {self._fmt(self._cold_since)} mehr als "
+                        f"{self.room_name}: seit {self._fmt(self._cold_since)} mehr als "
                         f"{self.cold_alarm_delta:.1f} K unter Soll ({SP:.1f} °C) und wird "
                         f"nicht wärmer. Bitte Aktor, Ventil und Vorlauf prüfen.",
                     )

@@ -47,6 +47,7 @@ class Manager(Component):
         if any(c not in self.parallel for c in self.valve_circuits.values()):
             raise ValueError("Unknown circuit in valve_circuits")
         self.all_valves = list(self.args.get("all_valves", self.valve_circuits))
+        self.valve_names = dict(self.args.get("valve_names") or {})
         if set(self.all_valves) != set(self.valve_circuits):
             raise ValueError("all_valves and valve_circuits must match")
         self.on_time_service = str(
@@ -241,17 +242,21 @@ class Manager(Component):
             st = self.active[self.valve_circuits[valve]].get(valve)
             since = self._invalid_since.get(valve)
             msg = None
+            name = self.valve_names.get(valve)
+            actor = (
+                f"Heizungsaktor {name} ({valve})" if name else f"Heizungsaktor {valve}"
+            )
             if since and since[1]:
-                msg = f"Heizungsaktor {valve} ist seit {self._fmt(since[0])} nicht erreichbar - keine Heizstarts möglich."
+                msg = f"{actor} ist seit {self._fmt(since[0])} nicht erreichbar - keine Heizstarts möglich."
             elif (
                 st
                 and state == "on"
                 and st.get("stop_since") is not None
                 and now - st["stop_since"] >= self.stuck_alarm
             ):
-                msg = f"Heizungsaktor {valve} schaltet nicht ab (AUS-Befehl seit {self._fmt(st['stop_since'])} ohne Wirkung)."
+                msg = f"{actor} schaltet nicht ab (AUS-Befehl seit {self._fmt(st['stop_since'])} ohne Wirkung)."
             elif self._on_fail.get(valve, 0) >= 3:
-                msg = f"Heizungsaktor {valve} schaltet nicht ein (mehrfach keine Bestätigung)."
+                msg = f"{actor} schaltet nicht ein (mehrfach keine Bestätigung)."
             self._notify(self._valve_key(valve), msg)
 
     def request_heat(

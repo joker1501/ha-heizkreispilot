@@ -210,6 +210,37 @@ class SystemTests(unittest.TestCase):
             p._tick({})
             self.assertIsNone(p._verify)
 
+    def test_alarms_name_the_room_and_pump(self):
+        self.cfg["rooms"]["a"]["name"] = "Bad"
+        m = self.start().components["fbh_manager"]
+        m._on_fail["switch.a"] = 3
+        m._valve_alarms(self.now)
+        self.assertIn(
+            "Heizungsaktor Bad (switch.a) schaltet nicht ein",
+            self.calls[-1][1]["message"],
+        )
+        self.assertEqual(self.calls[-1][1]["notification_id"], "fbh_valve_a")
+
+        self.cfg["pumps"]["p"] = dict(
+            kind="pressure",
+            name="Erdgeschoss",
+            entity="number.head",
+            circuits=["1"],
+            mode="select.mode",
+            control="sensor.control",
+            delay=180,
+        )
+        self.state("select.mode", "unavailable")
+        p = self.start(pump="p").pump
+        p._tick({})
+        self.now += 1800
+        p._tick({})
+        self.assertTrue(
+            self.calls[-1][1]["message"].startswith(
+                "Pumpe Erdgeschoss ist seit über 30 min nicht erreichbar"
+            )
+        )
+
     def test_model_does_not_train_on_invalid_reading(self):
         plant = self.start(False)
         model = plant.rooms["a"]._thermal
