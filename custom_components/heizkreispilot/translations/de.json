@@ -1,0 +1,157 @@
+{
+  "title": "HeizkreisPilot",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Fußbodenheizung einrichten",
+        "description": "Beginne mit einer leeren Anlage oder lade dein privates Heizungsprofil. Die Anlage startet im Beobachtungsmodus.",
+        "data": {
+          "name": "Name",
+          "profile_file": "Privates Heizungsprofil (.json, optional)"
+        }
+      }
+    },
+    "error": {
+      "invalid_profile": "Profil ungültig. Bitte Zuordnungen und Zahlen prüfen."
+    },
+    "abort": {
+      "already_configured": "Diese Installation ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Anlage konfigurieren",
+        "menu_options": {
+          "operation": "Betriebsart wechseln",
+          "environment": "Außen- und Vorlaufsensor wählen",
+          "circuit": "Heizkreis hinzufügen",
+          "room": "Raum hinzufügen",
+          "pump_type": "Pumpe hinzufügen",
+          "edit": "Eintrag bearbeiten",
+          "remove": "Eintrag entfernen"
+        }
+      },
+      "operation": {
+        "title": "Betriebsart",
+        "description": "Für die Übergabe zuerst bisherige Raum-, Ventil- und Pumpenregler beenden. Bei einfachen Relais steuert HA die Abschaltzeit. Bei einem Ausfall von HA ist dafür eine Abschaltung im Gerät nötig. {detail}",
+        "data": {
+          "active": "Aktive Steuerung",
+          "handover": "Bisherige Regler für diese Ventile und Pumpen sind beendet"
+        }
+      },
+      "environment": {
+        "title": "Gemeinsame Temperatursensoren",
+        "description": "Außen- und Vorlauftemperatur verbessern die Prognose und ermöglichen das Lernen der Wärmeverluste.",
+        "data": {
+          "outdoor": "Außentemperatur",
+          "flow": "Vorlauftemperatur"
+        }
+      },
+      "circuit": {
+        "title": "Heizkreis",
+        "description": "Lege fest, wie viele Ventile an diesem Verteiler gleichzeitig eingeschaltet sein dürfen.",
+        "data": {
+          "name": "Name",
+          "limit": "Maximal gleichzeitig aktive Ventile"
+        }
+      },
+      "room": {
+        "title": "Raum",
+        "description": "Lasse den vorhandenen Thermostat frei, um einen neuen HA-Thermostat anzulegen. Ein vorhandener Thermostat muss als reine Sollwertquelle dienen.",
+        "data": {
+          "name": "Name",
+          "circuit": "Heizkreis",
+          "sensor": "Raumtemperatursensor",
+          "valve": "Ventil (Ein = öffnet)",
+          "driver": "Ventilansteuerung",
+          "source": "Vorhandener Thermostat als Sollwertquelle (optional)",
+          "delay": "Ventilöffnungszeit in Sekunden",
+          "band": "Abschaltgrenze über Soll in °C",
+          "max_duty": "Maximaler Heizanteil pro Fenster (0,5–1,0)",
+          "extend": "Laufenden Impuls bei anhaltendem Bedarf verlängern"
+        }
+      },
+      "pump_type": {
+        "title": "Pumpentyp",
+        "description": "Wähle Ein/Aus für ein Relais oder Δp für eine Pumpe mit einstellbarer Soll-Förderhöhe in Metern.",
+        "data": {
+          "kind": "Pumpentyp"
+        }
+      },
+      "pump": {
+        "title": "Pumpe",
+        "description": "Wähle die versorgten Heizkreise. Eine Relaispumpe startet nach der Öffnungszeit des ersten Ventils und stoppt, wenn kein Ventil mehr offen gemeldet ist.",
+        "data": {
+          "name": "Name",
+          "circuits": "Versorgte Heizkreise",
+          "entity": "Pumpenschalter bzw. Soll-Förderhöhe (m)",
+          "delay": "Ventilöffnungszeit in Sekunden",
+          "mode": "Sensor für Betriebsart",
+          "control": "Sensor für Regelungsart",
+          "mode_value": "Erlaubte Betriebsart (genauer HA-Zustand)",
+          "control_value": "Erlaubte Regelungsart (genauer HA-Zustand)",
+          "head_min": "Minimale Förderhöhe (m)",
+          "head_max": "Maximale Förderhöhe (m)",
+          "night_head_max": "Maximale Förderhöhe nachts (m)",
+          "head_per_valve": "Zusätzliche Förderhöhe je offenem Ventil (m)",
+          "night_start": "Nachtbeginn (HH:MM)",
+          "night_end": "Nachtende (HH:MM)",
+          "measured_head": "Ist-Förderhöhe (optional)",
+          "measured_flow": "Volumenstrom (optional)",
+          "measured_power": "Leistungsaufnahme (optional)",
+          "measured_rpm": "Drehzahl (optional)"
+        }
+      },
+      "edit": {
+        "title": "Zuordnung bearbeiten",
+        "data": {
+          "item": "Eintrag"
+        }
+      },
+      "remove": {
+        "title": "Zuordnung entfernen",
+        "description": "Ein Heizkreis kann entfernt werden, sobald seine Räume und Pumpenzuordnungen entfernt oder umgezogen sind.",
+        "data": {
+          "item": "Eintrag",
+          "confirm": "Eintrag entfernen"
+        }
+      }
+    },
+    "error": {
+      "invalid_profile": "Profil ungültig. Bitte Zuordnungen und Zahlen prüfen.",
+      "duplicate_entity": "Die Entität ist bereits als Ventil, Sollwertquelle oder Pumpenausgang zugeordnet.",
+      "invalid_circuit": "Heizkreis fehlt oder ist falsch zugeordnet.",
+      "invalid_name": "Bitte einen Namen eingeben.",
+      "numeric_range": "Zahl außerhalb des erlaubten Bereichs.",
+      "whole_number": "Bitte eine ganze Zahl eingeben.",
+      "invalid_entity": "Entität oder Domäne passt nicht.",
+      "invalid_driver": "Unbekannter Aktortyp.",
+      "invalid_time": "Uhrzeit im Format HH:MM eingeben.",
+      "recursive_source": "Ein eigener FBH-Thermostat kann keine externe Sollwertquelle sein.",
+      "handover_required": "Lege mindestens einen Raum an und bestätige die Übergabe.",
+      "bindings_missing": "Zuordnungen oder Aktionsdienst prüfen. {detail}",
+      "in_use": "Der Eintrag wird noch verwendet."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "room_decision": {
+        "name": "Regelentscheidung",
+        "state": {
+          "starting": "Startet",
+          "stop": "Sofort aus",
+          "paused": "Pausiert",
+          "fallback": "Sensor-Notbetrieb",
+          "heat": "Wärme anfordern",
+          "hold": "Impuls halten",
+          "extend": "Impuls verlängern",
+          "wait": "Abwarten"
+        }
+      },
+      "pump_status": {
+        "name": "Pumpensollwert"
+      }
+    }
+  }
+}

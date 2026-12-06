@@ -1,0 +1,157 @@
+{
+  "title": "HeizkreisPilot",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up floor heating",
+        "description": "Start with an empty installation or upload your private profile. The installation starts in observation mode.",
+        "data": {
+          "name": "Name",
+          "profile_file": "Private heating profile (.json, optional)"
+        }
+      }
+    },
+    "error": {
+      "invalid_profile": "Invalid profile. Check the bindings and numbers."
+    },
+    "abort": {
+      "already_configured": "This installation is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure installation",
+        "menu_options": {
+          "operation": "Change operating mode",
+          "environment": "Set outdoor and supply sensors",
+          "circuit": "Add circuit",
+          "room": "Add room",
+          "pump_type": "Add pump",
+          "edit": "Edit item",
+          "remove": "Remove item"
+        }
+      },
+      "operation": {
+        "title": "Operating mode",
+        "description": "Before handover, stop existing room, valve and pump controllers. For ordinary relays, HA handles the off timer. A device timer is needed for automatic shutoff during an HA outage. {detail}",
+        "data": {
+          "active": "Active control",
+          "handover": "Previous controllers for these valves and pumps are stopped"
+        }
+      },
+      "environment": {
+        "title": "Shared temperature sensors",
+        "description": "Outdoor and supply temperatures improve the forecast and enable model training.",
+        "data": {
+          "outdoor": "Outdoor temperature",
+          "flow": "Supply temperature"
+        }
+      },
+      "circuit": {
+        "title": "Heating circuit",
+        "description": "Set how many valves may be energised simultaneously on this manifold.",
+        "data": {
+          "name": "Name",
+          "limit": "Maximum simultaneous valves"
+        }
+      },
+      "room": {
+        "title": "Room",
+        "description": "Leave the external thermostat empty to create a Home Assistant thermostat. An external thermostat must only supply the target.",
+        "data": {
+          "name": "Name",
+          "circuit": "Circuit",
+          "sensor": "Room temperature sensor",
+          "valve": "Valve (on = opens)",
+          "driver": "Valve driver",
+          "source": "Existing thermostat as setpoint source (optional)",
+          "delay": "Valve opening time in seconds",
+          "band": "Stop margin above target in °C",
+          "max_duty": "Maximum duty per window (0.5–1.0)",
+          "extend": "Extend current pulse on sustained demand"
+        }
+      },
+      "pump_type": {
+        "title": "Pump type",
+        "description": "Choose on/off for a relay or Δp for a pump with an adjustable head setpoint in metres.",
+        "data": {
+          "kind": "Pump type"
+        }
+      },
+      "pump": {
+        "title": "Pump",
+        "description": "Select the circuits served. A relay pump starts after the first valve opens and stops when no valve is reported open.",
+        "data": {
+          "name": "Name",
+          "circuits": "Served circuits",
+          "entity": "Pump switch or head setpoint (m)",
+          "delay": "Valve opening time in seconds",
+          "mode": "Operating mode entity",
+          "control": "Control mode entity",
+          "mode_value": "Allowed operating mode (exact HA state)",
+          "control_value": "Allowed control mode (exact HA state)",
+          "head_min": "Minimum head (m)",
+          "head_max": "Maximum head (m)",
+          "night_head_max": "Maximum night head (m)",
+          "head_per_valve": "Additional head per open valve (m)",
+          "night_start": "Night starts (HH:MM)",
+          "night_end": "Night ends (HH:MM)",
+          "measured_head": "Measured head (optional)",
+          "measured_flow": "Measured flow (optional)",
+          "measured_power": "Measured power (optional)",
+          "measured_rpm": "Measured rpm (optional)"
+        }
+      },
+      "edit": {
+        "title": "Edit binding",
+        "data": {
+          "item": "Item"
+        }
+      },
+      "remove": {
+        "title": "Remove binding",
+        "description": "Move or remove room and pump assignments before deleting a circuit.",
+        "data": {
+          "item": "Item",
+          "confirm": "Remove item"
+        }
+      }
+    },
+    "error": {
+      "invalid_profile": "Invalid profile. Check the bindings and numbers.",
+      "duplicate_entity": "Entity already used as a valve, setpoint source or pump output.",
+      "invalid_circuit": "Invalid or missing circuit binding.",
+      "invalid_name": "Enter a name.",
+      "numeric_range": "Number outside the allowed range.",
+      "whole_number": "Enter a whole number.",
+      "invalid_entity": "Invalid entity or domain.",
+      "invalid_driver": "Unknown actuator driver.",
+      "invalid_time": "Enter a time as HH:MM.",
+      "recursive_source": "An internal FBH thermostat cannot be an external source.",
+      "handover_required": "Set up at least one room and confirm handover.",
+      "bindings_missing": "Check missing bindings or service. {detail}",
+      "in_use": "The item is still in use."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "room_decision": {
+        "name": "Control decision",
+        "state": {
+          "starting": "Starting",
+          "stop": "Stop now",
+          "paused": "Paused",
+          "fallback": "Sensor fallback",
+          "heat": "Request heat",
+          "hold": "Continue pulse",
+          "extend": "Extend pulse",
+          "wait": "Wait"
+        }
+      },
+      "pump_status": {
+        "name": "Pump target"
+      }
+    }
+  }
+}

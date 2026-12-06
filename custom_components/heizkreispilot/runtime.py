@@ -1,0 +1,293 @@
+"""HA event-loop boundary. Each pump has its own queue so a slow BLE write cannot block a valve."""
+
+import asyncio
+from datetime import timedelta
+import logging
+import math
+from pathlib import Path
+import time
+
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, UnitOfTemperature
+from homeassistant.core import callback
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.util.unit_conversion import TemperatureConverter
+
+from .layout import DOMAIN, input_ids, valves_for
+from .plant import Plant
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def celsius(value, unit):
+    if value is None or unit not in TemperatureConverter.VALID_UNITS:
+        return None
+    try:
+        converted = TemperatureConverter.convert(
+            float(value), unit, UnitOfTemperature.CELSIUS
+        )
+        return converted if math.isfinite(converted) else None
+    except (TypeError, ValueError):
+        return None
+
+
+class Lane:
+    def __init__(self, runtime, pump_key):
+        self.runtime = runtime
+        self.key = pump_key
+        self.lock = asyncio.Lock()
+        self.pending = False
+        self.dirty = False
+        self.due = 0
+        self.plant = Plant(
+            runtime.profile,
+            runtime.active,
+            runtime.hass.config.time_zone,
+            self.service,
+            runtime.root,
+            pump_key,
+        )
+
+    def service(self, service, data):
+        coro = self.runtime.async_service(self.key, service, data)
+        return asyncio.run_coroutine_threadsafe(coro, self.runtime.hass.loop).result()
+
+    def process(self, snapshot, initial):
+        if initial:
+            self.plant.start(snapshot)
+        self.plant.update(snapshot)
+        return self.plant.report(), min(
+            (v[0] for v in self.plant.timers.values()), default=float("inf")
+        )
+
+    async def run(self, initial=False):
+        async with self.lock:
+            self.pending = False
+            if self.runtime.stopping:
+                return
+            self.dirty = False
+            work = self.runtime.hass.async_add_executor_job(
+                self.process, self.runtime.snapshot(), initial
+            )
+            try:
+                updates, self.due = await asyncio.shield(work)
+            except asyncio.CancelledError:
+                # Closing a lane must never race a still-running executor job.
+                await work
+                raise
+            if self.dirty:
+                self.due = 0
+            if self.runtime.stopping:
+                return
+            for key, report in updates.items():
+                if self.runtime.reports.get(key) != report:
+                    self.runtime.reports[key] = report
+                    async_dispatcher_send(self.runtime.hass, self.runtime.signal(key))
+
+
+class Runtime:
+    def __init__(self, hass, entry):
+        self.hass, self.entry = hass, entry
+        self.profile = entry.options.get("profile", entry.data["profile"])
+        self.active = bool(entry.options.get("active", False))
+        self.root = Path(hass.config.path("heizkreispilot_data", entry.entry_id))
+        self.ids = input_ids(self.profile)
+        self.temps = {r["sensor"] for r in self.profile["rooms"].values()} | {
+            self.profile.get("outdoor"),
+            self.profile.get("flow"),
+        }
+        self.sources = {r.get("source") for r in self.profile["rooms"].values()}
+        self.controls = {}
+        self.reports = {}
+        self.stopping = False
+        self.running = False
+        self.lanes = [Lane(self, None)] + [Lane(self, k) for k in self.profile["pumps"]]
+        self.unsubs = []
+
+    def signal(self, key):
+        return f"{DOMAIN}_{self.entry.entry_id}_{key}"
+
+    def snapshot(self):
+        result = {}
+        for key in self.ids:
+            s = self.hass.states.get(key)
+            if s is None or s.attributes.get("restored"):
+                continue
+            value = s.state
+            attrs = {}
+            if key in self.temps:
+                value = celsius(value, s.attributes.get("unit_of_measurement"))
+                value = "unavailable" if value is None else str(value)
+            if key in self.sources:
+                attrs["temperature"] = celsius(
+                    s.attributes.get("temperature"),
+                    self.hass.config.units.temperature_unit,
+                )
+            result[key] = dict(
+                state=value,
+                attributes=attrs,
+                last_changed=s.last_changed.isoformat(),
+                last_updated=s.last_updated.isoformat(),
+            )
+        for key, (mode, target) in self.controls.items():
+            result["local." + key] = dict(
+                state=mode, attributes={"temperature": target}
+            )
+        return result
+
+    @callback
+    def wake(self, event=None):
+        if not self.running or self.stopping:
+            return
+        for lane in self.lanes:
+            if event is not None:
+                lane.dirty = True
+                lane.due = 0
+            if (
+                not lane.pending
+                and not lane.lock.locked()
+                and time.monotonic() >= lane.due
+            ):
+                lane.pending = True
+                self.entry.async_create_background_task(
+                    self.hass, lane.run(), "FBH update"
+                )
+
+    async def start(self):
+        if self.ids:
+            self.unsubs.append(
+                async_track_state_change_event(self.hass, list(self.ids), self.wake)
+            )
+        self.unsubs.append(
+            async_track_time_interval(self.hass, self._timer, timedelta(seconds=1))
+        )
+        self.unsubs.append(
+            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.stop)
+        )
+        for lane in self.lanes:
+            await lane.run(initial=True)
+        self.running = True
+        self.wake(True)
+
+    @callback
+    def _timer(self, now):
+        self.wake()
+
+    async def async_service(self, pump_key, service, data):
+        if self.stopping or not self.active:
+            raise RuntimeError("Output disabled")
+        domain, name = service.split("/")
+        key = data.get("entity_id")
+        if domain == "persistent_notification":
+            data = dict(
+                data,
+                notification_id="_".join(
+                    (
+                        DOMAIN,
+                        self.entry.entry_id,
+                        pump_key or "heating",
+                        data["notification_id"],
+                    )
+                ),
+            )
+        elif pump_key is not None:
+            p = self.profile["pumps"][pump_key]
+            if key != p["entity"]:
+                raise ValueError("Wrong pump binding")
+            if p["kind"] == "pressure":
+                snap = self.snapshot()
+                if any(
+                    snap.get(p[f], {}).get("state", "").casefold()
+                    != p[f + "_value"].casefold()
+                    for f in ("mode", "control")
+                ):
+                    raise ValueError("Pump mode changed")
+                entity = self.hass.states.get(key)
+                if (
+                    service != "number/set_value"
+                    or entity is None
+                    or entity.attributes.get("unit_of_measurement") != "m"
+                ):
+                    raise ValueError(
+                        "Pressure setpoint requires a number entity in metres"
+                    )
+                value = data["value"]
+                if (
+                    not max(p["head_min"], float(entity.attributes["min"]))
+                    <= value
+                    <= min(p["head_max"], float(entity.attributes["max"]))
+                ):
+                    raise ValueError("Pressure setpoint outside limits")
+            elif service == "switch/turn_on":
+                snap = self.snapshot()
+                opened = any(
+                    snap.get(v, {}).get("state") == "on"
+                    and time.time() - self.hass.states.get(v).last_changed.timestamp()
+                    >= p["delay"]
+                    for v in valves_for(self.profile, p)
+                )
+                if not opened:
+                    raise ValueError("No open valve")
+        elif service in ("switch/turn_on", "homematicip_local/switch_set_on_time"):
+            snap = self.snapshot()
+            room_key, room = next(
+                (k, r) for k, r in self.profile["rooms"].items() if r["valve"] == key
+            )
+            intent = snap.get(room.get("source") or "local." + room_key, {})
+            if intent.get("state") not in ("auto", "heat") or snap.get(key, {}).get(
+                "state"
+            ) not in ("on", "off"):
+                raise ValueError("Control or actuator unavailable")
+            target = intent.get("attributes", {}).get("temperature")
+            if target is None or not 5 <= target <= 35:
+                raise ValueError("Invalid target")
+            current = snap.get(room["sensor"], {}).get("state")
+            if current not in (None, "unavailable", "unknown") and float(
+                current
+            ) >= target + room.get("band", 0.25):
+                raise ValueError("Room is already warm")
+            others = [
+                r["valve"]
+                for r in self.profile["rooms"].values()
+                if r["circuit"] == room["circuit"] and r["valve"] != key
+            ]
+            if (
+                sum(snap.get(v, {}).get("state") != "off" for v in others)
+                >= self.profile["circuits"][room["circuit"]]["limit"]
+            ):
+                raise ValueError("Circuit capacity reached")
+        await self.hass.services.async_call(domain, name, data, blocking=True)
+        return True
+
+    async def stop(self, event=None):
+        if self.stopping:
+            return
+        self.stopping = True
+        for unsub in self.unsubs:
+            unsub()
+        self.unsubs.clear()
+        for lane in self.lanes:
+            async with lane.lock:
+                await self.hass.async_add_executor_job(lane.plant.close)
+        if self.active:
+            # Relay outputs have no hardware ON_TIME. Release them on orderly unload.
+            switches = [
+                p["entity"]
+                for p in self.profile["pumps"].values()
+                if p["kind"] == "relay"
+            ]
+            switches.extend(
+                r["valve"]
+                for r in self.profile["rooms"].values()
+                if r["driver"] == "switch"
+            )
+            for key in switches:
+                try:
+                    await self.hass.services.async_call(
+                        "switch", "turn_off", {"entity_id": key}, blocking=True
+                    )
+                except Exception:
+                    _LOGGER.exception("Could not release %s", key)

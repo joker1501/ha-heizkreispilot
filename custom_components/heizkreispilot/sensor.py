@@ -1,0 +1,65 @@
+from homeassistant.components.sensor import SensorEntity
+from homeassistant.core import callback
+from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from .layout import DOMAIN
+
+
+async def async_setup_entry(hass, entry, async_add_entities):
+    rt = entry.runtime_data
+    entities = []
+    for group, kind in (("rooms", "room"), ("pumps", "pump")):
+        for key, item in rt.profile[group].items():
+            entities.append(Status(rt, kind + "_" + key, item))
+    async_add_entities(entities)
+
+
+class Status(SensorEntity):
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(self, rt, key, item):
+        self.rt, self.key, self.item = rt, key, item
+        self._attr_translation_key = (
+            "room_decision" if key.startswith("room_") else "pump_status"
+        )
+        self._attr_unique_id = f"{rt.entry.entry_id}_{key}_status"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"{rt.entry.entry_id}_{key}")}, name=item["name"]
+        )
+        if item.get("kind") == "pressure":
+            self._attr_native_unit_of_measurement = "m"
+        if key.startswith("room_"):
+            self._attr_device_class = "enum"
+            self._attr_options = [
+                "starting",
+                "stop",
+                "paused",
+                "fallback",
+                "heat",
+                "hold",
+                "extend",
+                "wait",
+            ]
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self.rt.signal(self.key), self.changed)
+        )
+
+    @callback
+    def changed(self):
+        self.async_write_ha_state()
+
+    @property
+    def native_value(self):
+        data = self.rt.reports.get(self.key, {})
+        return (
+            data.get("decision", "starting")
+            if self.key.startswith("room_")
+            else data.get("target")
+        )
+
+    @property
+    def extra_state_attributes(self):
+        return {"active_control": self.rt.active, **self.rt.reports.get(self.key, {})}

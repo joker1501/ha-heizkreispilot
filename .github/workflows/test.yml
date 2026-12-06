@@ -1,0 +1,19 @@
+name: Heating controller tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  simulation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python -m unittest discover -s tests -v
+  home-assistant:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Boot Home Assistant and configure a test installation
+        run: docker run --rm --entrypoint python -v "$GITHUB_WORKSPACE:/repo:ro" ghcr.io/home-assistant/home-assistant:2026.12.0 /repo/tests/ha_smoke.py

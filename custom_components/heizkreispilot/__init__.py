@@ -1,0 +1,52 @@
+from homeassistant.const import Platform
+from homeassistant.helpers import device_registry as dr, entity_registry as er
+from .layout import DOMAIN
+from .runtime import Runtime
+
+PLATFORMS = (Platform.CLIMATE, Platform.SENSOR)
+
+
+async def async_setup_entry(hass, entry):
+    runtime = entry.runtime_data = Runtime(hass, entry)
+    _prune_removed(hass, entry, runtime.profile)
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    try:
+        await runtime.start()
+    except Exception:
+        await runtime.stop()
+        await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+        raise
+    entry.async_on_unload(entry.add_update_listener(_reload))
+    return True
+
+
+def _prune_removed(hass, entry, profile):
+    """Drop only this entry's entities and devices removed in the installation editor."""
+    devices = {f"{entry.entry_id}_room_{key}" for key in profile["rooms"]}
+    devices.update(f"{entry.entry_id}_pump_{key}" for key in profile["pumps"])
+    expected = {key + "_status" for key in devices}
+    expected.update(
+        f"{entry.entry_id}_room_{key}_climate"
+        for key, r in profile["rooms"].items()
+        if not r.get("source")
+    )
+    entities = er.async_get(hass)
+    for row in er.async_entries_for_config_entry(entities, entry.entry_id):
+        if row.platform == DOMAIN and row.unique_id not in expected:
+            entities.async_remove(row.entity_id)
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        owned = {key for domain, key in device.identifiers if domain == DOMAIN}
+        if owned and not owned.intersection(devices):
+            registry.async_update_device(
+                device.id, remove_config_entry_id=entry.entry_id
+            )
+
+
+async def _reload(hass, entry):
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass, entry):
+    await entry.runtime_data.stop()
+    return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
