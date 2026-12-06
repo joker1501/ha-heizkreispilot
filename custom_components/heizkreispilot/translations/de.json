@@ -27,10 +27,11 @@
           "environment": "Außen- und Vorlaufsensor wählen",
           "circuit": "Heizkreis hinzufügen",
           "room": "Raum hinzufügen",
-          "pump_type": "Pumpe hinzufügen",
           "edit": "Eintrag bearbeiten",
           "remove": "Eintrag entfernen",
-          "comfort_menu": "Raumtemperaturen & Anwesenheit"
+          "comfort_menu": "Raumtemperaturen & Anwesenheit",
+          "migrate": "Raum vom alten Thermostat übernehmen",
+          "pump_type": "Pumpe hinzufügen"
         }
       },
       "operation": {
@@ -126,6 +127,7 @@
           "comfort_remove": "Profil entfernen",
           "comfort_import": "Profile importieren",
           "comfort_rules_pick": "Geräte, Boost & Fenster bearbeiten",
+          "comfort_slots_pick": "Zeitfenster bearbeiten",
           "comfort_radiator_pick": "Heizkörperregelung bearbeiten"
         }
       },
@@ -158,7 +160,8 @@
           "people": "Personen (optional)",
           "away": "Abwesend (°C)",
           "delay": "Absenken nach Abwesenheit (Minuten)",
-          "reference": "Vorhandener HA-Zeitplan · Sollwertquelle (optional)"
+          "reference": "Vorhandener HA-Zeitplan · Sollwertquelle (optional)",
+          "device_program": "Eigener Wochenplan des Thermostats"
         }
       },
       "comfort_import": {
@@ -176,7 +179,7 @@
       },
       "comfort_rules": {
         "title": "Geräte, Boost & Fenster bearbeiten",
-        "description": "{detail} · Fenster hat Vorrang, danach Boost, Handbetrieb, Abwesenheit, Gerät und Wochenplan. Uhrzeiten als HH:MM; ohne Uhrzeiten gilt das Gerätesignal ganztägig.",
+        "description": "{detail} · Fenster hat Vorrang, danach Boost, Handbetrieb, eine Änderung am Thermostat, Abwesenheit, Gerät und Wochenplan bzw. Zeitfenster. Uhrzeiten als HH:MM; ohne Uhrzeiten gilt das Gerätesignal ganztägig. Eine Änderung am Thermostat wird die angegebenen Minuten gehalten; 0 schaltet das aus.",
         "data": {
           "home_signal": "Gemeinsames Zuhause-Signal",
           "away": "Abwesend (°C)",
@@ -195,7 +198,8 @@
           "boost_minutes": "Boost-Dauer (Minuten)",
           "windows": "Fensterkontakte",
           "window_temp": "Temperatur beim Lüften (°C)",
-          "window_minutes": "Wartezeit bei offenem Fenster (Minuten)"
+          "window_minutes": "Wartezeit bei offenem Fenster (Minuten)",
+          "override_minutes": "Änderung am Thermostat halten (Minuten, 0 = aus)"
         }
       },
       "comfort_radiator_pick": {
@@ -214,6 +218,61 @@
           "timeout": "Fühler-Timeout (Minuten)",
           "input": "Aqara: Eingang für externe Temperatur",
           "selector": "Aqara: Auswahl intern/extern"
+        }
+      },
+      "comfort_slots_pick": {
+        "title": "Zeitfenster bearbeiten",
+        "data": {
+          "item": "Raum und Thermostat"
+        }
+      },
+      "comfort_slots": {
+        "title": "Zeitfenster · {name}",
+        "description": "{detail}\n\nInnerhalb eines Zeitfensters gilt dessen Temperatur, sonst der Zuhause-Wert. Abwesenheit, Gerät, Boost, Fenster und Handbetrieb haben Vorrang. Änderungen gelten erst nach dem Speichern.",
+        "menu_options": {
+          "comfort_slot_add": "Zeitfenster hinzufügen",
+          "comfort_slot_pick": "Zeitfenster bearbeiten oder löschen",
+          "comfort_slots_save": "Speichern"
+        }
+      },
+      "comfort_slot_pick": {
+        "title": "Zeitfenster bearbeiten",
+        "data": {
+          "item": "Zeitfenster"
+        }
+      },
+      "comfort_slot": {
+        "title": "Zeitfenster",
+        "description": "{detail} · Liegt das Ende vor dem Beginn, läuft das Fenster über Mitternacht; die Tage beziehen sich auf den Beginn.",
+        "data": {
+          "days": "Tage",
+          "start": "Beginn",
+          "end": "Ende",
+          "temperature": "Temperatur (°C)",
+          "remove": "Dieses Zeitfenster löschen"
+        }
+      },
+      "migrate": {
+        "title": "Raum vom alten Thermostat übernehmen",
+        "description": "Thermostate, die noch ein Ventil schalten. Der Assistent übernimmt Fühler, Ventil und Sollwert in einen Raum dieser Anlage. Der alte Thermostat und seine YAML bleiben unverändert; schalte ihn vor der aktiven Regelung aus.",
+        "data": {
+          "item": "Alter Thermostat"
+        }
+      },
+      "migrate_room": {
+        "title": "Raum übernehmen",
+        "description": "Übernommen von {detail}. Ein vorhandener Raum mit diesem Ventil wird aktualisiert und erhält einen eigenen Thermostat mit diesem Sollwert.",
+        "data": {
+          "name": "Name",
+          "circuit": "Heizkreis",
+          "sensor": "Raumtemperatursensor",
+          "valve": "Ventil (Ein = öffnet)",
+          "driver": "Ventilansteuerung",
+          "setpoint": "Sollwert (°C)",
+          "delay": "Ventilöffnungszeit in Sekunden",
+          "band": "Abschaltgrenze über Soll in °C",
+          "max_duty": "Maximaler Heizanteil pro Fenster (0,5–1,0)",
+          "extend": "Laufenden Impuls bei anhaltendem Bedarf verlängern"
         }
       }
     },
@@ -234,7 +293,16 @@
       "heat_target": "Wähle einen verfügbaren Thermostat mit Heizfunktion.",
       "conflicting_profile": "Ein Profil mit externer Sollwertquelle kann keine eigenen Regeln haben. Die Quelle darf kein anderes Profilziel sein.",
       "radiator_pair": "Temperatureingang und Sensorwahl müssen zum selben Heizkörpergerät gehören.",
-      "radiator_device": "Wähle einen Heizkörperthermostat für dieses Profil."
+      "radiator_device": "Wähle einen Heizkörperthermostat für dieses Profil.",
+      "actuator_conflict": "Schalte zuerst diese Thermostate aus, sie schalten noch ein Ventil: {detail}",
+      "invalid_days": "Wähle mindestens einen Tag.",
+      "slots_or_schedule": "Verwende entweder einen HA-Wochenplan oder Zeitfenster."
+    },
+    "abort": {
+      "no_legacy": "Kein Thermostat gefunden, der ein Ventil schaltet.",
+      "slots_or_schedule": "Zeitfenster nicht gespeichert: Das Profil nutzt einen HA-Wochenplan. Entferne ihn zuerst unter Geräte, Boost & Fenster.",
+      "conflicting_profile": "Zeitfenster nicht gespeichert: Ein Profil mit externer Sollwertquelle kann keine eigenen Regeln haben.",
+      "invalid_profile": "Zeitfenster nicht gespeichert: ungültiges Profil."
     }
   },
   "entity": {
@@ -277,15 +345,49 @@
           "external": "Externe Regel",
           "source_paused": "Externe Regel pausiert",
           "source_unavailable": "Externe Quelle nicht verfügbar",
-          "error": "Fehler"
+          "error": "Fehler",
+          "override": "Am Thermostat geändert"
         }
       },
       "boost_end": {
         "name": "Boost endet"
       },
+      "override_end": {
+        "name": "Übersteuerung endet"
+      },
       "radiator_target": {
         "name": "Korrigierter Heizkörper-Sollwert"
       }
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "mon": "Montag",
+        "tue": "Dienstag",
+        "wed": "Mittwoch",
+        "thu": "Donnerstag",
+        "fri": "Freitag",
+        "sat": "Samstag",
+        "sun": "Sonntag"
+      }
+    },
+    "device_program": {
+      "options": {
+        "ignore": "Ignorieren",
+        "warn": "Warnen",
+        "force_manual": "Im aktiven Betrieb auf Manuell (Heizen) stellen"
+      }
+    }
+  },
+  "issues": {
+    "device_program": {
+      "title": "{name}: Thermostat folgt seinem eigenen Wochenplan",
+      "description": "{thermostat} steht auf Automatik oder einem Programm-Preset. Sein Programm überschreibt den Sollwert des Profils {name} an jedem Schaltpunkt. Stelle den Thermostat auf Heizen/Manuell oder wähle im Profil beim eigenen Wochenplan „Auf Manuell stellen“. Der Geräteplan wird nicht übernommen."
+    },
+    "actuator_conflict": {
+      "title": "{room}: Ventil wird noch von einem alten Thermostat geschaltet",
+      "description": "{valve} wird noch von {thermostats} geschaltet. Zwei Regler würden um das Ventil konkurrieren. Übernimm Fühler, Ventil und Sollwert unter Konfigurieren mit „Raum vom alten Thermostat übernehmen“ und schalte den alten Thermostat danach aus. Seine YAML kann bleiben. Die aktive Regelung lässt sich erst einschalten, wenn kein alter Thermostat mehr ein Ventil schaltet."
     }
   }
 }

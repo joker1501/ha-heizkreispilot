@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+import json
 from zoneinfo import ZoneInfo
 import logging
 import math
@@ -17,6 +18,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
+from .layout import DAYS
 from .radiator import Radiator
 
 _LOGGER = logging.getLogger(__name__)
@@ -24,6 +26,11 @@ _LOGGER = logging.getLogger(__name__)
 # so a flapping contact cannot send a setpoint on every edge.
 INPUTS = ("home_signal", "guest", "manual", "manual_value", "device", "schedule")
 SETTLE_SECONDS = 2
+# Presets that hand the setpoint to the device's own weekly program.
+PROGRAM_PRESETS = ("auto", "schedule", "program")
+STATE_FILE = "comfort.json"
+# A slow thermostat may report an earlier command after a newer one was sent.
+SENT_MEMORY = 900
 
 
 def presence(rule, states, now, since):
@@ -44,6 +51,35 @@ def in_window(clock, start, end):
     return start <= clock < end if start < end else clock >= start or clock < end
 
 
+def active_slot(slots, now):
+    """First matching time window. Days refer to the start, also past midnight."""
+    clock = now.strftime("%H:%M")
+    day, before = DAYS[now.weekday()], DAYS[now.weekday() - 1]
+    for item in slots or ():
+        if item["start"] < item["end"]:
+            if day in item["days"] and item["start"] <= clock < item["end"]:
+                return item
+        elif (day in item["days"] and clock >= item["start"]) or (
+            before in item["days"] and clock < item["end"]
+        ):
+            return item
+    return None
+
+
+def device_program(state):
+    """The thermostat follows its own weekly program (auto mode or program preset)."""
+    if state is None or state.attributes.get("restored"):
+        return False
+    if state.state == "auto":
+        return True
+    preset = str(state.attributes.get("preset_mode") or "").casefold()
+    return preset in PROGRAM_PRESETS or preset.startswith("week_program")
+
+
+def iso(timestamp):
+    return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+
+
 class ComfortProfiles:
     def __init__(self, runtime):
         self.rt = runtime
@@ -53,6 +89,12 @@ class ComfortProfiles:
         self.last_phase = {}
         self.open_since = {}
         self.boost_end = {}
+        # Manual change at the thermostat: key -> (°C, wall-clock end).
+        self.override = {}
+        self.seen = {}
+        self.sent = {}
+        self.forced = {}
+        self.dirty = False
         self.radiator = Radiator(runtime)
         self.lock = asyncio.Lock()
         self.again = False
@@ -67,6 +109,48 @@ class ComfortProfiles:
             if rule.get("reference") and rule["reference"] != rule["target"]:
                 ids.add(rule["reference"])
         return ids
+
+    async def load(self):
+        """Restore running overrides, so a restart does not end them early."""
+        path = self.rt.root / STATE_FILE
+
+        def read():
+            try:
+                return json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return {}
+
+        data = await self.rt.hass.async_add_executor_job(read)
+        saved = data.get("override") if isinstance(data, dict) else None
+        now = time.time()
+        for key, item in (saved if isinstance(saved, dict) else {}).items():
+            minutes = self.rules.get(key, {}).get("override_minutes", 0)
+            try:
+                value, until = float(item["value"]), float(item["until"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if minutes and 5 <= value <= 35 and now < until <= now + 60 * minutes:
+                self.override[key] = (value, until)
+
+    async def save(self):
+        self.dirty = False
+        path = self.rt.root / STATE_FILE
+        data = {
+            "override": {
+                k: {"value": v, "until": u} for k, (v, u) in self.override.items()
+            }
+        }
+
+        def write():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            tmp.replace(path)
+
+        try:
+            await self.rt.hass.async_add_executor_job(write)
+        except OSError as exc:
+            _LOGGER.warning("Could not save profile overrides: %s", exc)
 
     def start(self):
         if not self.rules:
@@ -166,16 +250,41 @@ class ComfortProfiles:
                 if 5 <= target <= 35
                 else ("manual_unavailable", None, {})
             )
+        phase, target, details = self.planned(rule, phase)
+        held = self.override.get(key)
+        if held:
+            value, until = held
+            if (
+                until <= time.time()
+                or not rule.get("override_minutes")
+                or (target is not None and abs(target - value) < 0.05)
+            ):
+                # Expired, disabled, or turned back to what the profile wants anyway.
+                del self.override[key]
+                self.dirty = True
+            else:
+                return (
+                    "override",
+                    value,
+                    {
+                        "override_ends_at": iso(until),
+                        "override_remaining_minutes": math.ceil(
+                            (until - time.time()) / 60
+                        ),
+                    },
+                )
+        return phase, target, details
+
+    def planned(self, rule, phase):
+        """Target from presence, device, schedule or time windows."""
         if phase in ("unknown", "waiting"):
             return phase, None, {}
         if phase == "away":
             return phase, rule["away"], {}
+        now = datetime.now(ZoneInfo(self.rt.hass.config.time_zone))
         if self.signal_state(rule.get("device")) == "on":
             start = rule.get("device_start")
-            clock = datetime.now(ZoneInfo(self.rt.hass.config.time_zone)).strftime(
-                "%H:%M"
-            )
-            if not start or in_window(clock, start, rule["device_end"]):
+            if not start or in_window(now.strftime("%H:%M"), start, rule["device_end"]):
                 return "device", rule["device_temp"], {}
         schedule = self.read(rule.get("schedule"))
         if schedule and schedule.state == "on":
@@ -183,7 +292,88 @@ class ComfortProfiles:
             if type(target) not in (int, float) or not 5 <= target <= 35:
                 target = rule["scheduled"]
             return "schedule", target, {}
+        if item := active_slot(rule.get("slots"), now):
+            return "schedule", item["temperature"], {}
         return phase, rule["home"], {}
+
+    def tolerance(self, state):
+        step = state.attributes.get("target_temp_step")
+        if isinstance(step, (int, float)) and 0 < step <= 5:
+            return step / 2 + 0.001
+        return 0.26  # unknown step: a device rounding to 0.5 °C
+
+    def observe(self, key, rule, state):
+        """Start an override when the thermostat setpoint changes without our command."""
+        minutes = rule.get("override_minutes", 0)
+        value = None
+        if (
+            minutes
+            and state
+            and not state.attributes.get("restored")
+            and state.state in ("heat", "auto")
+        ):
+            value = state.attributes.get("temperature")
+        if not isinstance(value, (float, int)) or not math.isfinite(value):
+            self.seen.pop(key, None)
+            return
+        previous = self.seen.get(key)
+        self.seen[key] = value
+        if previous is None or abs(value - previous) <= 0.001:
+            return
+        tolerance = self.tolerance(state)
+        if any(abs(value - sent) <= tolerance for sent, _ in self.sent.get(key, ())):
+            return  # one of our own commands arriving
+        target = TemperatureConverter.convert(
+            value, self.rt.hass.config.units.temperature_unit, UnitOfTemperature.CELSIUS
+        )
+        if 5 <= target <= 35:
+            self.override[key] = (round(target, 2), time.time() + 60 * minutes)
+            self.dirty = True
+            _LOGGER.debug("%s changed at the thermostat to %s", rule["target"], target)
+
+    async def check_program(self, key, rule, state):
+        """Warn about, or in active control leave, the device's own weekly program."""
+        level = rule.get("device_program", "warn")
+        issue_id = "device_program_" + key
+        if level == "ignore" or not device_program(state):
+            self.forced.pop(key, None)
+            self.rt.sync_issue(issue_id)
+            return
+        if level == "force_manual" and self.rt.active:
+            now = time.monotonic()
+            first, last = self.forced.get(key, (now, -math.inf))
+            if now - last >= 120:
+                self.forced[key] = (first, now)
+                await self.leave_program(rule, state)
+            if now - first < 300:
+                return  # warn only if the device keeps its program
+        self.rt.sync_issue(
+            issue_id,
+            "device_program",
+            {"name": rule.get("name", rule["target"]), "thermostat": rule["target"]},
+        )
+
+    async def leave_program(self, rule, state):
+        attrs = state.attributes
+        if state.state == "auto" and "heat" in attrs.get("hvac_modes", []):
+            service, data = "set_hvac_mode", {"hvac_mode": "heat"}
+        else:
+            presets = attrs.get("preset_modes") or []
+            preset = next((p for p in ("manual", "none") if p in presets), None)
+            if preset is None:
+                return
+            service, data = "set_preset_mode", {"preset_mode": preset}
+        try:
+            await self.rt.hass.services.async_call(
+                "climate",
+                service,
+                {"entity_id": rule["target"], **data},
+                blocking=True,
+            )
+        except Exception as exc:  # noqa: BLE001 - device errors must not stop profiles
+            _LOGGER.warning(
+                "Could not leave the program of %s: %s", rule["target"], exc
+            )
 
     async def stop(self):
         if self.pending is not None:
@@ -204,6 +394,8 @@ class ComfortProfiles:
             while self.again and not self.rt.stopping:
                 self.again = False
                 await self.evaluate()
+            if self.dirty:
+                await self.save()
 
     async def evaluate(self):
         for key, rule in self.rules.items():
@@ -223,6 +415,11 @@ class ComfortProfiles:
         hass = self.rt.hass
         report = {"thermostat": rule["target"]}
         reference = rule.get("reference")
+        state = hass.states.get(rule["target"])
+        if reference != rule["target"]:
+            await self.check_program(key, rule, state)
+            if device_program(state):
+                report["device_program"] = True
         if reference:
             source = hass.states.get(reference)
             if (
@@ -243,10 +440,10 @@ class ComfortProfiles:
             if reference == rule["target"]:
                 return dict(report, output="managed_externally")
         else:
+            self.observe(key, rule, state)
             phase, target, details = self.native_target(key, rule)
             report.update(phase=phase, **details)
         report["target_celsius"] = target
-        state = hass.states.get(rule["target"])
         radiator = rule.get("radiator")
         if radiator:
             target, diagnostic = await self.radiator.evaluate(
@@ -306,6 +503,9 @@ class ComfortProfiles:
                 self.last_phase[key] = (report["phase"], report["radiator_control"])
             if previous != value or now - when >= 120:
                 self.last[key] = value, now
+                self.sent[key] = [
+                    (v, t) for v, t in self.sent.get(key, ()) if now - t < SENT_MEMORY
+                ] + [(value, now)]
                 await hass.services.async_call(
                     "climate",
                     "set_temperature",
@@ -313,4 +513,6 @@ class ComfortProfiles:
                     blocking=True,
                 )
             return dict(report, output="awaiting_feedback")
+        # Confirmed: any later change at the thermostat is someone else's.
+        self.sent.pop(key, None)
         return dict(report, output="confirmed")

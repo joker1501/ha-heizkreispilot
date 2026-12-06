@@ -2,6 +2,8 @@
 
 from copy import deepcopy
 import json
+from pathlib import Path
+import shutil
 from uuid import uuid4
 
 try:
@@ -13,16 +15,29 @@ from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.core import callback
 from homeassistant.helpers import selector as sel
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util.unit_conversion import TemperatureConverter
 
+from . import legacy
 from .layout import (
+    DAYS,
+    DEVICE_PROGRAM,
     DOMAIN,
     EXTRA_FIELDS,
+    MAX_SLOTS,
     SIGNAL_DOMAINS,
     blank,
     input_ids,
+    slot,
     validate,
     valves_for,
 )
+from .plant import room_store
+from .runtime import DATA_DIR
+
+DAY_NAMES = {
+    "de": ("Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"),
+    "en": ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"),
+}
 
 
 def entity(*domains):
@@ -43,6 +58,43 @@ def choice(options, multi=False):
             options=options, multiple=multi, mode=sel.SelectSelectorMode.DROPDOWN
         )
     )
+
+
+def translated(options, key, multi=False):
+    return sel.SelectSelector(
+        sel.SelectSelectorConfig(
+            options=list(options),
+            multiple=multi,
+            translation_key=key,
+            mode=sel.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
+def day_text(days, names):
+    """Mo–Fr, Sa instead of seven separate names."""
+    index = sorted(DAYS.index(d) for d in days)
+    runs, start = [], 0
+    for i in range(1, len(index) + 1):
+        if i == len(index) or index[i] != index[i - 1] + 1:
+            run = index[start:i]
+            if len(run) >= 3:
+                runs.append(f"{names[run[0]]}–{names[run[-1]]}")
+            else:
+                runs.extend(names[d] for d in run)
+            start = i
+    return ", ".join(runs)
+
+
+def slot_text(item, names):
+    return (
+        f"{day_text(item['days'], names)} · {item['start']}–{item['end']}"
+        f" · {item['temperature']:.1f} °C"
+    )
+
+
+def conflict_text(found):
+    return ", ".join(f"{valve} ← {' / '.join(c)}" for valve, c in found.items())
 
 
 def validate_radiators(hass, data):
@@ -143,6 +195,9 @@ class Options(config_entries.OptionsFlow):
         self.group = None
         self.key = None
         self.pump_kind = None
+        self.slots = []
+        self.slot = None
+        self.legacy = None
 
     @property
     def profile(self):
@@ -166,7 +221,7 @@ class Options(config_entries.OptionsFlow):
         if not self.active:
             options += ["environment", "circuit"]
             if self.profile["circuits"]:
-                options += ["room", "pump_type", "edit", "remove"]
+                options += ["room", "migrate", "pump_type", "edit", "remove"]
         return self.async_show_menu(step_id="init", menu_options=options)
 
     async def async_step_comfort_menu(self, user_input=None):
@@ -178,6 +233,7 @@ class Options(config_entries.OptionsFlow):
                 [
                     "comfort_edit",
                     "comfort_rules_pick",
+                    "comfort_slots_pick",
                     "comfort_radiator_pick",
                     "comfort_remove",
                 ]
@@ -282,6 +338,8 @@ class Options(config_entries.OptionsFlow):
                             if k in user_input and user_input[k] != ""
                         }
                     )
+            if user_input.get("override_minutes"):
+                rule["override_minutes"] = int(user_input["override_minutes"])
             data["comfort"][self.key] = rule
             try:
                 return self.save(data, self.active)
@@ -313,6 +371,7 @@ class Options(config_entries.OptionsFlow):
             ),
             ("window_temp", number(5, 35, 0.1), False),
             ("window_minutes", number(0, 30), False),
+            ("override_minutes", number(0, 1440), False),
         ]
         return form(
             self,
@@ -329,6 +388,7 @@ class Options(config_entries.OptionsFlow):
                 "boost_minutes": 30,
                 "window_temp": 12,
                 "window_minutes": 1,
+                "override_minutes": 0,
                 **item,
             },
             error,
@@ -376,6 +436,121 @@ class Options(config_entries.OptionsFlow):
             item["name"],
         )
 
+    async def async_step_comfort_slots_pick(self, user_input=None):
+        if user_input is None:
+            return self.comfort_picker("comfort_slots_pick")
+        self.key = user_input["item"]
+        self.slots = deepcopy(self.profile["comfort"][self.key].get("slots", []))
+        return await self.async_step_comfort_slots()
+
+    @property
+    def day_names(self):
+        return DAY_NAMES["de" if self.hass.config.language.startswith("de") else "en"]
+
+    async def async_step_comfort_slots(self, user_input=None):
+        options = []
+        if len(self.slots) < MAX_SLOTS:
+            options.append("comfort_slot_add")
+        if self.slots:
+            options.append("comfort_slot_pick")
+        options.append("comfort_slots_save")
+        listing = "\n".join(
+            f"{i}. {slot_text(item, self.day_names)}"
+            for i, item in enumerate(self.slots, 1)
+        )
+        return self.async_show_menu(
+            step_id="comfort_slots",
+            menu_options=options,
+            description_placeholders={
+                "name": self.profile["comfort"][self.key]["name"],
+                "detail": listing or "–",
+            },
+        )
+
+    async def async_step_comfort_slot_add(self, user_input=None):
+        self.slot = None
+        return await self.async_step_comfort_slot()
+
+    async def async_step_comfort_slot_pick(self, user_input=None):
+        if user_input is not None:
+            self.slot = int(user_input["item"])
+            return await self.async_step_comfort_slot()
+        options = [
+            {"value": str(i), "label": slot_text(item, self.day_names)}
+            for i, item in enumerate(self.slots)
+        ]
+        return form(self, "comfort_slot_pick", [("item", choice(options), True)])
+
+    async def async_step_comfort_slot(self, user_input=None):
+        error = None
+        if user_input is not None:
+            if user_input.get("remove") and self.slot is not None:
+                del self.slots[self.slot]
+                return await self.async_step_comfort_slots()
+            item = {
+                "days": [d for d in DAYS if d in user_input.get("days", [])],
+                "start": str(user_input.get("start", ""))[:5],
+                "end": str(user_input.get("end", ""))[:5],
+                "temperature": float(user_input["temperature"]),
+            }
+            try:
+                slot(item)
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                if self.slot is None:
+                    self.slots.append(item)
+                else:
+                    self.slots[self.slot] = item
+                return await self.async_step_comfort_slots()
+        current = self.slots[self.slot] if self.slot is not None else {}
+        defaults = {
+            "days": ["mon", "tue", "wed", "thu", "fri"],
+            "start": "06:00:00",
+            "end": "08:00:00",
+            "temperature": 22,
+        }
+        if current:
+            defaults = {
+                "days": current["days"],
+                "start": current["start"] + ":00",
+                "end": current["end"] + ":00",
+                "temperature": current["temperature"],
+            }
+        fields = [
+            ("days", translated(DAYS, "weekday", True), True),
+            ("start", sel.TimeSelector(), True),
+            ("end", sel.TimeSelector(), True),
+            ("temperature", number(5, 35, 0.1), True),
+        ]
+        if self.slot is not None:
+            fields.append(("remove", bool, False))
+        return form(
+            self,
+            "comfort_slot",
+            fields,
+            user_input or defaults,
+            error,
+            self.profile["comfort"][self.key]["name"],
+        )
+
+    async def async_step_comfort_slots_save(self, user_input=None):
+        data = deepcopy(dict(self.profile))
+        rule = data["comfort"][self.key]
+        if self.slots:
+            rule["slots"] = self.slots
+        else:
+            rule.pop("slots", None)
+        try:
+            return self.save(data, self.active)
+        except ValueError as exc:
+            reason = str(exc)
+            return self.async_abort(
+                reason=reason
+                if reason in ("slots_or_schedule", "conflicting_profile")
+                else "invalid_profile"
+            )
+
     async def async_step_comfort_remove(self, user_input=None):
         if user_input is None:
             return self.comfort_picker("comfort_remove")
@@ -396,14 +571,20 @@ class Options(config_entries.OptionsFlow):
 
     async def async_step_comfort(self, user_input=None):
         item = self.profile.get("comfort", {}).get(self.key, {})
-        defaults = {"home": 21, "away": 19, "delay": 30, **item}
+        defaults = {
+            "home": 21,
+            "away": 19,
+            "delay": 30,
+            "device_program": "warn",
+            **item,
+        }
         error = None
         if user_input is not None:
             data = deepcopy(dict(self.profile))
             rule = {
                 **{
                     k: item[k]
-                    for k in EXTRA_FIELDS | {"away", "delay", "radiator"}
+                    for k in EXTRA_FIELDS | {"away", "delay", "radiator", "slots"}
                     if k in item
                 },
                 **user_input,
@@ -434,6 +615,7 @@ class Options(config_entries.OptionsFlow):
             ),
             ("away", number(5, 35, 0.1), False),
             ("delay", number(0, 1440), False),
+            ("device_program", translated(DEVICE_PROGRAM, "device_program"), False),
         ]
         return form(self, "comfort", fields, user_input or defaults, error)
 
@@ -473,8 +655,11 @@ class Options(config_entries.OptionsFlow):
                         and state.attributes.get("unit_of_measurement") != "m"
                     ):
                         missing.append(p["entity"] + " (m)")
+                found = legacy.conflicts(self.hass, self.profile)
                 if missing or empty_pumps:
                     error, detail = "bindings_missing", ", ".join(missing + empty_pumps)
+                elif found:
+                    error, detail = "actuator_conflict", conflict_text(found)
                 else:
                     return self.save(self.profile, True)
         return form(
@@ -594,6 +779,117 @@ class Options(config_entries.OptionsFlow):
             },
             error,
         )
+
+    async def async_step_migrate(self, user_input=None):
+        """Take a room over from an earlier thermostat; its YAML stays untouched."""
+        found = legacy.candidates(self.hass)
+        if not found:
+            return self.async_abort(reason="no_legacy")
+        if user_input is not None:
+            self.legacy = user_input["item"]
+            return await self.async_step_migrate_room()
+        options = []
+        for climate, (switch, _sensor) in sorted(found.items()):
+            state = self.hass.states.get(climate)
+            name = state.attributes.get("friendly_name", climate) if state else climate
+            options.append(
+                {"value": climate, "label": f"{name} · {climate} → {switch}"}
+            )
+        return form(self, "migrate", [("item", choice(options), True)])
+
+    def legacy_defaults(self):
+        switch, sensor = legacy.candidates(self.hass)[self.legacy]
+        self.key, room = next(
+            ((k, r) for k, r in self.profile["rooms"].items() if r["valve"] == switch),
+            (None, {}),
+        )
+        state = self.hass.states.get(self.legacy)
+        registry = er.async_get(self.hass).async_get(switch)
+        defaults = {
+            "name": state.attributes.get("friendly_name", self.legacy),
+            "circuit": next(iter(self.profile["circuits"])),
+            "delay": 180,
+            "band": 0.25,
+            "max_duty": 0.9,
+            "extend": False,
+            "driver": "homematic"
+            if registry and registry.platform == "homematicip_local"
+            else "switch",
+            **{k: v for k, v in room.items() if k not in ("source", "model")},
+            "valve": switch,
+        }
+        if sensor:
+            defaults["sensor"] = sensor
+        target = state.attributes.get("temperature")
+        if isinstance(target, (int, float)):
+            target = TemperatureConverter.convert(
+                target, self.hass.config.units.temperature_unit, "°C"
+            )
+            if 5 <= target <= 35:
+                defaults["setpoint"] = round(target, 1)
+        return room, defaults
+
+    async def async_step_migrate_room(self, user_input=None):
+        room, defaults = self.legacy_defaults()
+        error = None
+        if user_input is not None:
+            values = dict(user_input, delay=int(user_input["delay"]))
+            try:
+                result = self.commit("rooms", values)
+            except ValueError as exc:
+                error = str(exc)
+            else:
+                # Validated: carry the learned model over and set an existing
+                # thermostat before the options reload the installation.
+                if room and all(room[f] == values.get(f) for f in ("sensor", "valve")):
+                    await self.hass.async_add_executor_job(
+                        self.keep_history, room, values
+                    )
+                if room and not room.get("source") and "setpoint" in values:
+                    unique_id = f"{self.config_entry.entry_id}_room_{self.key}_climate"
+                    own = er.async_get(self.hass).async_get_entity_id(
+                        "climate", DOMAIN, unique_id
+                    )
+                    if own:
+                        await self.hass.services.async_call(
+                            "climate",
+                            "set_temperature",
+                            {"entity_id": own, "temperature": values["setpoint"]},
+                            blocking=True,
+                        )
+                return result
+        fields = [
+            ("name", str, True),
+            ("circuit", choice(labels(self.profile["circuits"])), True),
+            ("sensor", entity("sensor"), True),
+            ("valve", entity("switch"), True),
+            (
+                "driver",
+                choice(
+                    [
+                        {"value": "switch", "label": "Switch"},
+                        {"value": "homematic", "label": "Homematic IP Local (ON_TIME)"},
+                    ]
+                ),
+                True,
+            ),
+            ("setpoint", number(5, 35, 0.1), False),
+            ("delay", number(30, 600), True),
+            ("band", number(0.05, 2, 0.05), True),
+            ("max_duty", number(0.5, 1, 0.05), True),
+            ("extend", bool, True),
+        ]
+        return form(
+            self, "migrate_room", fields, user_input or defaults, error, self.legacy
+        )
+
+    def keep_history(self, old, new):
+        """Same sensor and valve: carry the learned model over to the new binding."""
+        root = self.hass.config.path(DATA_DIR, self.config_entry.entry_id)
+        source = room_store(Path(root), self.key, old)
+        target = room_store(Path(root), self.key, new)
+        if source.is_dir() and not target.exists():
+            shutil.copytree(source, target)
 
     async def async_step_pump_type(self, user_input=None):
         if user_input is not None:

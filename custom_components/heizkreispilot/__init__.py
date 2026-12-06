@@ -38,6 +38,8 @@ def _prune_removed(hass, entry, profile):
         expected.add(uid + "_phase")
         if rule.get("boost"):
             expected.add(uid + "_boost_end")
+        if rule.get("override_minutes"):
+            expected.add(uid + "_override_end")
         if rule.get("radiator"):
             expected.add(uid + "_radiator_target")
     expected.update(

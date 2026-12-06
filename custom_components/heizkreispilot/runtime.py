@@ -9,6 +9,7 @@ import time
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, UnitOfTemperature
 from homeassistant.core import callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -19,6 +20,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .layout import DOMAIN, input_ids, valves_for
 from .plant import Plant
 from .comfort import ComfortProfiles
+from . import legacy
 
 _LOGGER = logging.getLogger(__name__)
 # Learned models, pulse state and logs of every installation, one folder per entry.
@@ -110,10 +112,67 @@ class Runtime:
         self.lanes = [Lane(self, None)] + [Lane(self, k) for k in self.profile["pumps"]]
         self.unsubs = []
         self.stop_listener = None
+        self.issues = {}
         self.comfort = ComfortProfiles(self)
 
     def signal(self, key):
         return f"{DOMAIN}_{self.entry.entry_id}_{key}"
+
+    def sync_issue(self, issue_id, key=None, placeholders=None, severity="warning"):
+        """Create (with a translation key) or delete a repair issue on change only."""
+        wanted = key and (key, tuple(sorted((placeholders or {}).items())), severity)
+        if self.issues.get(issue_id) == wanted or not (
+            wanted or issue_id in self.issues
+        ):
+            return
+        self.issues[issue_id] = wanted
+        if not wanted:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity(severity),
+            translation_key=key,
+            translation_placeholders=placeholders,
+            config_entry_id=self.entry.entry_id,
+        )
+
+    def prune_issues(self):
+        """Forget issues of rules and valves that are no longer configured."""
+        possible = {"device_program_" + k for k in self.profile.get("comfort", {})}
+        possible.update(
+            "actuator_conflict_" + r["valve"].split(".", 1)[1]
+            for r in self.profile["rooms"].values()
+        )
+        for domain, issue_id in list(ir.async_get(self.hass).issues):
+            if domain != DOMAIN:
+                continue
+            self.issues[issue_id] = "?"
+            if issue_id not in possible:
+                self.sync_issue(issue_id)
+
+    @callback
+    def check_conflicts(self, _now=None):
+        found = legacy.conflicts(self.hass, self.profile)
+        for room in self.profile["rooms"].values():
+            valve = room["valve"]
+            issue_id = "actuator_conflict_" + valve.split(".", 1)[1]
+            if valve in found:
+                self.sync_issue(
+                    issue_id,
+                    "actuator_conflict",
+                    {
+                        "room": room["name"],
+                        "valve": valve,
+                        "thermostats": ", ".join(found[valve]),
+                    },
+                    "error" if self.active else "warning",
+                )
+            else:
+                self.sync_issue(issue_id)
 
     def snapshot(self):
         result = {}
@@ -172,9 +231,17 @@ class Runtime:
         self.stop_listener = self.hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STOP, self._ha_stop
         )
+        self.prune_issues()
+        self.check_conflicts()
+        self.unsubs.append(
+            async_track_time_interval(
+                self.hass, self.check_conflicts, timedelta(minutes=1)
+            )
+        )
         for lane in self.lanes:
             await lane.run(initial=True)
         self.running = True
+        await self.comfort.load()
         self.comfort.start()
         self.wake(True)
 

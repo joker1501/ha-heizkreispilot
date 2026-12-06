@@ -23,8 +23,12 @@ EXTRA_FIELDS = {
     "windows",
     "window_temp",
     "window_minutes",
+    "override_minutes",
 }
 CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d\Z")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+DEVICE_PROGRAM = ("ignore", "warn", "force_manual")
+MAX_SLOTS = 24
 
 
 def blank():
@@ -49,6 +53,35 @@ def entity(value, *domains):
     require(isinstance(value, str) and "." in value, "invalid_entity")
     domain, key = value.split(".", 1)
     require(domain in domains and re.fullmatch(r"[a-z0-9_]+", key), "invalid_entity")
+    return value
+
+
+def slot(value):
+    """One time window: weekdays of its start, HH:MM to HH:MM, target in °C.
+
+    An end before the start runs past midnight into the next day."""
+    require(
+        isinstance(value, dict)
+        and set(value) == {"days", "start", "end", "temperature"},
+        "invalid_profile",
+    )
+    days = value["days"]
+    require(
+        isinstance(days, list)
+        and days
+        and all(d in DAYS for d in days)
+        and len(days) == len(set(days)),
+        "invalid_days",
+    )
+    require(
+        all(
+            isinstance(value[f], str) and CLOCK.fullmatch(value[f])
+            for f in ("start", "end")
+        )
+        and value["start"] != value["end"],
+        "invalid_time",
+    )
+    number(value["temperature"], 5, 35)
     return value
 
 
@@ -109,6 +142,7 @@ def validate(data):
                 "band",
                 "max_duty",
                 "model",
+                "setpoint",
             },
             "invalid_profile",
         )
@@ -122,6 +156,8 @@ def validate(data):
         number(r.get("delay"), 30, 600, integer=True)
         number(r.get("band", 0.25), 0.05, 2)
         number(r.get("max_duty", 0.9), 0.5, 1.0)
+        if "setpoint" in r:
+            number(r["setpoint"], 5, 35)
         if "model" in r:
             model = r["model"]
             require(
@@ -216,7 +252,7 @@ def validate(data):
             <= (
                 {"name", "target", "home", "away", "people", "delay", "reference"}
                 | EXTRA_FIELDS
-                | {"radiator"}
+                | {"radiator", "slots", "device_program"}
             ),
             "invalid_profile",
         )
@@ -228,9 +264,12 @@ def validate(data):
         if rule.get("reference"):
             entity(rule["reference"], "climate")
             require(
-                not rule.get("people") and not EXTRA_FIELDS.intersection(rule),
+                not rule.get("people")
+                and not EXTRA_FIELDS.intersection(rule)
+                and "slots" not in rule,
                 "conflicting_profile",
             )
+        require(rule.get("device_program", "warn") in DEVICE_PROGRAM, "invalid_profile")
         radiator = rule.get("radiator")
         if radiator is not None:
             require(rule.get("reference") != rule["target"], "conflicting_profile")
@@ -267,6 +306,17 @@ def validate(data):
         if "schedule" in rule:
             entity(rule["schedule"], "schedule")
             number(rule.get("scheduled"), 5, 35)
+        if "slots" in rule:
+            require("schedule" not in rule, "slots_or_schedule")
+            slots = rule["slots"]
+            require(
+                isinstance(slots, list) and 0 < len(slots) <= MAX_SLOTS,
+                "invalid_profile",
+            )
+            for item in slots:
+                slot(item)
+        if "override_minutes" in rule:
+            number(rule["override_minutes"], 0, 1440, integer=True)
         if "device" in rule:
             number(rule.get("device_temp"), 5, 35)
             start, end = rule.get("device_start"), rule.get("device_end")

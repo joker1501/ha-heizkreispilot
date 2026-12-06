@@ -260,6 +260,44 @@ class SystemTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 layout.validate(p)
 
+    def test_profile_time_windows_override_and_program(self):
+        window = {
+            "days": ["mon", "fri"],
+            "start": "22:00",
+            "end": "06:00",
+            "temperature": 19,
+        }
+        rule = {
+            "name": "Bad",
+            "target": "climate.bad",
+            "home": 21,
+            "slots": [window],
+            "override_minutes": 90,
+            "device_program": "force_manual",
+        }
+        self.cfg["comfort"] = {"bad": rule}
+        self.cfg["rooms"]["a"]["setpoint"] = 21.5
+        layout.validate(self.cfg)
+        for change, error in (
+            ({"schedule": "schedule.bad", "scheduled": 22}, "slots_or_schedule"),
+            ({"slots": [dict(window, days=[])]}, "invalid_days"),
+            ({"slots": [dict(window, days=["mon", "mon"])]}, "invalid_days"),
+            ({"slots": [dict(window, end="22:00")]}, "invalid_time"),
+            ({"slots": [dict(window, start="7:00")]}, "invalid_time"),
+            ({"slots": [dict(window, temperature=40)]}, "numeric_range"),
+            ({"slots": [dict(window, extra=1)]}, "invalid_profile"),
+            ({"slots": []}, "invalid_profile"),
+            ({"override_minutes": 1.5}, "whole_number"),
+            ({"device_program": "always"}, "invalid_profile"),
+            ({"reference": "climate.old", "slots": [window]}, "conflicting_profile"),
+        ):
+            p = copy.deepcopy(self.cfg)
+            p["comfort"]["bad"].update(change)
+            if "reference" in change:
+                p["comfort"]["bad"].pop("override_minutes")  # rules alone also conflict
+            with self.assertRaisesRegex(ValueError, error):
+                layout.validate(p)
+
     def test_arbitrary_number_of_circuits_and_rooms(self):
         p = layout.blank()
         for i in range(1, 41):

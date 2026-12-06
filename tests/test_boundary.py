@@ -14,6 +14,9 @@ from unittest.mock import patch
 
 from test_plant import PKG, profile
 
+# Repair issues raised through the issue registry stub: issue_id -> kwargs.
+ISSUES = {}
+
 
 @contextmanager
 def adapters():
@@ -29,9 +32,18 @@ def adapters():
         def convert(value, unit, _to):
             return {"°C": value, "°F": (value - 32) / 1.8, "K": value - 273.15}[unit]
 
+    def create_issue(hass, domain, issue_id, **kwargs):
+        ISSUES[issue_id] = kwargs
+
     modules = {
         k: mod(k)
-        for k in ("homeassistant", "homeassistant.helpers", "homeassistant.util")
+        for k in (
+            "homeassistant",
+            "homeassistant.helpers",
+            "homeassistant.util",
+            "homeassistant.components",
+            "homeassistant.components.climate",
+        )
     }
     for name, symbols in {
         "const": dict(
@@ -46,11 +58,38 @@ def adapters():
             async_track_time_interval=lambda *a: lambda: None,
         ),
         "util.unit_conversion": dict(TemperatureConverter=Temperature),
+        "helpers.issue_registry": dict(
+            async_create_issue=create_issue,
+            async_delete_issue=lambda hass, domain, issue_id: ISSUES.pop(issue_id),
+            async_get=lambda hass: types.SimpleNamespace(
+                issues={("heizkreispilot", i): v for i, v in ISSUES.items()}
+            ),
+            IssueSeverity=str,
+        ),
+        "helpers.entity_registry": dict(
+            async_get=lambda hass: types.SimpleNamespace(async_get=lambda e: None)
+        ),
+        "components.climate.const": dict(DATA_COMPONENT="climate"),
     }.items():
         key = "homeassistant." + name
         modules[key] = mod(key, **symbols)
+    modules["homeassistant.helpers"].issue_registry = modules[
+        "homeassistant.helpers.issue_registry"
+    ]
+    modules["homeassistant.helpers"].entity_registry = modules[
+        "homeassistant.helpers.entity_registry"
+    ]
     with patch.dict(sys.modules, modules):
         yield importlib.import_module(PKG + ".runtime")
+
+
+class States(dict):
+    def async_all(self, domain):
+        return [
+            types.SimpleNamespace(entity_id=k, **vars(v))
+            for k, v in self.items()
+            if k.startswith(domain + ".")
+        ]
 
 
 class Bus:
@@ -77,12 +116,13 @@ class Bus:
 
 class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        ISSUES.clear()
         module = self.enterContext(adapters())
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.pool = self.enterContext(ThreadPoolExecutor(max_workers=4))
         self.cfg = profile()
         self.calls = []
-        self.states = {}
+        self.states = States()
         self.loop = asyncio.get_running_loop()
 
         async def service(domain, name, data, blocking):
@@ -98,6 +138,7 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
             ),
             services=types.SimpleNamespace(async_call=service),
             bus=Bus(),
+            data={},
         )
         self.hass.async_add_executor_job = lambda f, *args: self.loop.run_in_executor(
             self.pool, f, *args
@@ -417,3 +458,166 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(manager.pending)
         self.assertEqual(self.rt.reports["comfort_office"]["phase"], "window")
         self.assertEqual(self.calls[-1][2]["temperature"], 12)
+
+    def thermostat(self, mode="heat", **attrs):
+        self.state("climate.trv", mode)
+        self.states["climate.trv"].attributes.update(attrs)
+
+    async def test_change_at_thermostat_is_held_then_released(self):
+        manager = self.rt.comfort
+        path = type(manager).__module__
+        rule = {
+            "name": "Bad",
+            "target": "climate.trv",
+            "home": 21,
+            "override_minutes": 60,
+            "windows": ["binary_sensor.window"],
+            "window_temp": 12,
+            "window_minutes": 0,
+        }
+        manager.rules = {"r": rule}
+        self.thermostat(temperature=20, target_temp_step=0.5)
+        await manager.apply("r", rule)
+        self.assertEqual(self.calls[-1][2]["temperature"], 21)
+        # A window sends 12 before the thermostat reported 21; the late 21 is ours.
+        self.state("binary_sensor.window", "on")
+        await manager.apply("r", rule)
+        self.assertEqual(self.calls[-1][2]["temperature"], 12)
+        self.state("binary_sensor.window", "off")
+        self.states["climate.trv"].attributes["temperature"] = 21
+        self.assertEqual((await manager.apply("r", rule))["phase"], "fixed")
+        self.states["climate.trv"].attributes["temperature"] = 23.5  # by hand
+        report = await manager.apply("r", rule)
+        self.assertEqual(
+            (report["phase"], report["target_celsius"], report["output"]),
+            ("override", 23.5, "confirmed"),
+        )
+        self.assertEqual(report["override_remaining_minutes"], 60)
+        self.assertEqual(len(self.calls), 2)
+        # An open window still wins; the override resumes afterwards.
+        self.state("binary_sensor.window", "on")
+        self.assertEqual((await manager.apply("r", rule))["phase"], "window")
+        self.state("binary_sensor.window", "off")
+        self.assertEqual((await manager.apply("r", rule))["phase"], "override")
+        # A restart keeps the override.
+        await manager.save()
+        fresh = type(manager)(self.rt)
+        fresh.rules = manager.rules
+        await fresh.load()
+        self.assertEqual(fresh.override["r"], manager.override["r"])
+        # It ends after override_minutes.
+        with patch(path + ".time.time", return_value=manager.override["r"][1] + 1):
+            report = await manager.apply("r", rule)
+        self.assertEqual(report["phase"], "fixed")
+        self.assertEqual(self.calls[-1][2]["temperature"], 21)
+        self.states["climate.trv"].attributes["temperature"] = 21
+        await manager.apply("r", rule)
+        # Turning it back to the profile value ends a new override at once.
+        self.states["climate.trv"].attributes["temperature"] = 22
+        self.assertEqual((await manager.apply("r", rule))["phase"], "override")
+        self.states["climate.trv"].attributes["temperature"] = 21
+        self.assertEqual((await manager.apply("r", rule))["phase"], "fixed")
+        self.assertEqual(manager.override, {})
+        # Without override_minutes the profile value is restored as before.
+        self.states["climate.trv"].attributes["temperature"] = 24
+        rule["override_minutes"] = 0
+        report = await manager.apply("r", rule)
+        self.assertEqual(
+            (report["phase"], report["output"]), ("fixed", "awaiting_feedback")
+        )
+        self.assertEqual(self.calls[-1][2]["temperature"], 21)
+
+    async def test_time_windows(self):
+        manager = self.rt.comfort
+        module = sys.modules[type(manager).__module__]
+        slots = [
+            {
+                "days": ["mon", "tue", "wed", "thu", "fri"],
+                "start": "06:00",
+                "end": "08:00",
+                "temperature": 22,
+            },
+            {"days": ["sun"], "start": "22:00", "end": "06:00", "temperature": 19},
+        ]
+        monday = datetime(2026, 12, 7, 7, tzinfo=timezone.utc)
+        self.assertEqual(module.active_slot(slots, monday)["temperature"], 22)
+        self.assertIsNone(module.active_slot(slots, monday.replace(hour=8)))
+        # The Sunday window runs past midnight into Monday.
+        self.assertEqual(
+            module.active_slot(slots, monday.replace(hour=5))["temperature"], 19
+        )
+        sunday = monday - timedelta(days=1)
+        self.assertEqual(
+            module.active_slot(slots, sunday.replace(hour=23))["temperature"], 19
+        )
+        self.assertIsNone(module.active_slot(slots, sunday.replace(hour=5)))
+        rule = {"target": "climate.trv", "home": 20, "slots": slots}
+        with patch(type(manager).__module__ + ".datetime") as dt:
+            dt.now.return_value = monday
+            self.assertEqual(manager.native_target("r", rule)[:2], ("schedule", 22))
+            dt.now.return_value = monday.replace(hour=9)
+            self.assertEqual(manager.native_target("r", rule)[:2], ("fixed", 20))
+
+    async def test_device_program_warns_or_is_left(self):
+        manager = self.rt.comfort
+        rule = {"name": "Bad", "target": "climate.trv", "home": 21}
+        self.thermostat(
+            "auto",
+            temperature=21,
+            hvac_modes=["off", "heat", "auto"],
+            preset_mode="week_program_1",
+        )
+        report = await manager.apply("r", rule)
+        self.assertTrue(report["device_program"])
+        self.assertEqual(
+            ISSUES["device_program_r"]["translation_key"], "device_program"
+        )
+        self.assertEqual(self.calls, [])
+        rule["device_program"] = "force_manual"
+        await manager.apply("r", rule)
+        self.assertEqual(
+            self.calls,
+            [
+                (
+                    "climate",
+                    "set_hvac_mode",
+                    {"entity_id": "climate.trv", "hvac_mode": "heat"},
+                )
+            ],
+        )
+        await manager.apply("r", rule)
+        self.assertEqual(len(self.calls), 1)  # retried after two minutes at most
+        self.thermostat("heat", temperature=21, preset_mode="none")
+        await manager.apply("r", rule)
+        self.assertNotIn("device_program_r", ISSUES)
+        # Observation mode only warns.
+        self.rt.active = False
+        self.thermostat("auto", temperature=21, hvac_modes=["off", "heat", "auto"])
+        await manager.apply("r", rule)
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("device_program_r", ISSUES)
+        rule["device_program"] = "ignore"
+        await manager.apply("r", rule)
+        self.assertNotIn("device_program_r", ISSUES)
+
+    async def test_old_thermostat_still_switching_a_valve(self):
+        self.cfg["rooms"]["a"]["valve"] = "switch.heizungsaktor_bad"
+        self.state("climate.thermostat_ki_bad", "heat")
+        self.state("climate.other", "heat")
+        self.states["climate.other"].attributes["heater"] = "switch.b"
+        self.state("climate.idle", "off")
+        self.states["climate.idle"].attributes["heater"] = "switch.c"
+        self.rt.check_conflicts()
+        self.assertEqual(
+            set(ISSUES), {"actuator_conflict_heizungsaktor_bad", "actuator_conflict_b"}
+        )
+        issue = ISSUES["actuator_conflict_heizungsaktor_bad"]
+        self.assertEqual(issue["severity"], "error")
+        self.assertEqual(
+            issue["translation_placeholders"]["thermostats"],
+            "climate.thermostat_ki_bad",
+        )
+        self.states["climate.thermostat_ki_bad"].state = "off"
+        self.states["climate.other"].state = "off"
+        self.rt.check_conflicts()
+        self.assertEqual(ISSUES, {})

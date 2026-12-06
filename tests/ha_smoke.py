@@ -10,7 +10,7 @@ import tempfile
 
 from homeassistant import bootstrap, runner
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "heizkreispilot"
@@ -227,6 +227,121 @@ async def run(folder):
             if row.unique_id.endswith("_status") and "_room_" in row.unique_id
         )
         assert "predicted_min" in room_state.state_info["unrecorded_attributes"]
+
+        def suggested(form):
+            return {
+                key.schema: key.description["suggested_value"]
+                for key in form["data_schema"].schema
+                if key.description and "suggested_value" in key.description
+            }
+
+        # A change at the radiator is held and survives a reload.
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        for step in ("comfort_menu", "comfort_rules_pick"):
+            flow = await configure(flow["flow_id"], {"next_step_id": step})
+        flow = await configure(flow["flow_id"], {"item": radiator_key})
+        result = await configure(flow["flow_id"], {"override_minutes": 45})
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+        await entry.runtime_data.comfort.update(None)
+        radiator = dict(hass.states.get("climate.test_radiator").attributes)
+        hass.states.async_set(
+            "climate.test_radiator", "heat", dict(radiator, temperature=23)
+        )
+        await entry.runtime_data.comfort.update(None)
+        report = entry.runtime_data.reports["comfort_" + radiator_key]
+        assert report["phase"] == "override" and report["target_celsius"] == 23, report
+        configured = er.async_entries_for_config_entry(registry, entry.entry_id)
+        override_end = next(
+            row.entity_id
+            for row in configured
+            if row.unique_id.endswith(f"{radiator_key}_override_end")
+        )
+        assert hass.states.get(override_end).state not in ("unknown", "unavailable")
+
+        # Time windows have their own dialog; the override outlasts the reload.
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        for step in ("comfort_menu", "comfort_slots_pick"):
+            flow = await configure(flow["flow_id"], {"next_step_id": step})
+        flow = await configure(flow["flow_id"], {"item": radiator_key})
+        assert flow["type"] == "menu" and flow["step_id"] == "comfort_slots", flow
+        flow = await configure(flow["flow_id"], {"next_step_id": "comfort_slot_add"})
+        assert flow["step_id"] == "comfort_slot", flow
+        flow = await configure(
+            flow["flow_id"],
+            {
+                "days": ["sat", "mon"],
+                "start": "06:30:00",
+                "end": "07:00:00",
+                "temperature": 22,
+            },
+        )
+        assert (
+            "Mon, Sat · 06:30–07:00 · 22.0 °C"
+            in flow["description_placeholders"]["detail"]
+        ), flow
+        result = await configure(
+            flow["flow_id"], {"next_step_id": "comfort_slots_save"}
+        )
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+        assert entry.options["profile"]["comfort"][radiator_key]["slots"] == [
+            {
+                "days": ["mon", "sat"],
+                "start": "06:30",
+                "end": "07:00",
+                "temperature": 22.0,
+            }
+        ]
+        await entry.runtime_data.comfort.update(None)
+        report = entry.runtime_data.reports["comfort_" + radiator_key]
+        assert report["phase"] == "override", report
+
+        # The device's own weekly program raises a repair issue.
+        issues = ir.async_get(hass)
+        program = "device_program_" + radiator_key
+        hass.states.async_set(
+            "climate.test_radiator", "auto", dict(radiator, temperature=23)
+        )
+        await entry.runtime_data.comfort.update(None)
+        assert issues.async_get_issue(DOMAIN, program), program
+        hass.states.async_set(
+            "climate.test_radiator", "heat", dict(radiator, temperature=23)
+        )
+        await entry.runtime_data.comfort.update(None)
+        assert not issues.async_get_issue(DOMAIN, program)
+
+        # The YAML generic thermostat still switches the room valve.
+        conflict = "actuator_conflict_test_valve"
+        assert issues.async_get_issue(DOMAIN, conflict), list(issues.issues)
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        flow = await configure(flow["flow_id"], {"next_step_id": "operation"})
+        flow = await configure(flow["flow_id"], {"active": True, "handover": True})
+        assert flow["errors"] == {"base": "actuator_conflict"}, flow
+        assert (
+            "climate.thermostat_ki_test" in flow["description_placeholders"]["detail"]
+        )
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        flow = await configure(flow["flow_id"], {"next_step_id": "migrate"})
+        flow = await configure(flow["flow_id"], {"item": "climate.thermostat_ki_test"})
+        assert flow["step_id"] == "migrate_room", flow
+        values = suggested(flow)
+        assert values["sensor"] == "sensor.test_room", values
+        assert values["valve"] == "switch.test_valve" and values["setpoint"] == 21.5
+        assert values["name"] == "Test room", values
+        result = await configure(flow["flow_id"], values)
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+        assert len(entry.options["profile"]["rooms"]) == 1
+        assert hass.states.get(thermostat).attributes["temperature"] == 21.5
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": "climate.thermostat_ki_test", "hvac_mode": "off"},
+            blocking=True,
+        )
+        entry.runtime_data.check_conflicts()
+        assert not issues.async_get_issue(DOMAIN, conflict)
         diagnostics = importlib.import_module(f"custom_components.{DOMAIN}.diagnostics")
         report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         json.dumps(report)
@@ -248,7 +363,12 @@ if __name__ == "__main__":
         folder = Path(tmp)
         shutil.copytree(ROOT / "custom_components", folder / "custom_components")
         (folder / "configuration.yaml").write_text(
-            "homeassistant:\n  name: Test\n  time_zone: UTC\n  unit_system: metric\nhttp:\n  server_host: 127.0.0.1\n",
+            "homeassistant:\n  name: Test\n  time_zone: UTC\n  unit_system: metric\n"
+            "http:\n  server_host: 127.0.0.1\n"
+            # An earlier thermostat that still switches the room valve.
+            "climate:\n  - platform: generic_thermostat\n    name: Thermostat KI Test\n"
+            "    heater: switch.test_valve\n    target_sensor: sensor.test_room\n"
+            "    target_temp: 21.5\n    initial_hvac_mode: heat\n",
             encoding="utf-8",
         )
         asyncio.run(run(folder), loop_factory=runner.create_event_loop)

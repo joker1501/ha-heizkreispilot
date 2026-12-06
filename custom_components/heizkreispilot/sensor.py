@@ -27,6 +27,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         entities.append(ComfortPhase(rt, signal, rule))
         if rule.get("boost"):
             entities.append(BoostEnd(rt, signal, rule))
+        if rule.get("override_minutes"):
+            entities.append(OverrideEnd(rt, signal, rule))
         if rule.get("radiator"):
             entities.append(RadiatorTarget(rt, signal, rule))
     async_add_entities(entities)
@@ -104,7 +106,9 @@ class ComfortStatus(Status):
     Only this sensor carries the profile attributes; the radiator details sit on
     RadiatorTarget, so a new room reading does not rewrite the profile target."""
 
-    _unrecorded_attributes = frozenset({"boost_remaining_minutes"})
+    _unrecorded_attributes = frozenset(
+        {"boost_remaining_minutes", "override_remaining_minutes"}
+    )
 
     def __init__(self, rt, key, rule):
         super().__init__(rt, key, rule)
@@ -141,6 +145,7 @@ class ComfortPhase(Status):
         "boost",
         "window",
         "manual",
+        "override",
         "manual_unavailable",
         "schedule",
         "external",
@@ -176,6 +181,26 @@ class BoostEnd(Status):
     @property
     def native_value(self):
         value = self.rt.reports.get(self.key, {}).get("boost_ends_at")
+        return datetime.fromisoformat(value) if value else None
+
+    @property
+    def extra_state_attributes(self):
+        return None
+
+
+class OverrideEnd(Status):
+    """Timestamp until a setpoint changed at the thermostat is kept."""
+
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, rt, key, rule):
+        super().__init__(rt, key, rule)
+        self._attr_unique_id = f"{rt.entry.entry_id}_{key}_override_end"
+        self._attr_translation_key = "override_end"
+
+    @property
+    def native_value(self):
+        value = self.rt.reports.get(self.key, {}).get("override_ends_at")
         return datetime.fromisoformat(value) if value else None
 
     @property

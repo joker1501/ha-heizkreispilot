@@ -27,10 +27,11 @@
           "environment": "Set outdoor and supply sensors",
           "circuit": "Add circuit",
           "room": "Add room",
-          "pump_type": "Add pump",
           "edit": "Edit item",
           "remove": "Remove item",
-          "comfort_menu": "Room temperatures & presence"
+          "comfort_menu": "Room temperatures & presence",
+          "migrate": "Take over room from old thermostat",
+          "pump_type": "Add pump"
         }
       },
       "operation": {
@@ -126,6 +127,7 @@
           "comfort_remove": "Remove profile",
           "comfort_import": "Import profiles",
           "comfort_rules_pick": "Edit devices, boost & windows",
+          "comfort_slots_pick": "Edit time windows",
           "comfort_radiator_pick": "Edit radiator control"
         }
       },
@@ -158,7 +160,8 @@
           "people": "People (optional)",
           "away": "Away (°C)",
           "delay": "Continuous absence before setback (minutes)",
-          "reference": "Existing HA schedule · target source (optional)"
+          "reference": "Existing HA schedule · target source (optional)",
+          "device_program": "Thermostat's own weekly program"
         }
       },
       "comfort_import": {
@@ -176,7 +179,7 @@
       },
       "comfort_rules": {
         "title": "Edit devices, boost & windows",
-        "description": "{detail} · Window takes priority, followed by boost, manual mode, absence, device and schedule. Enter times as HH:MM; a device without times applies all day.",
+        "description": "{detail} · Window takes priority, followed by boost, manual mode, a change at the thermostat, absence, device and schedule or time windows. Enter times as HH:MM; a device without times applies all day. Hold a change made at the thermostat for the given minutes; 0 turns this off.",
         "data": {
           "home_signal": "Shared home signal",
           "away": "Away (°C)",
@@ -195,7 +198,8 @@
           "boost_minutes": "Boost duration (minutes)",
           "windows": "Window contacts",
           "window_temp": "Temperature while airing (°C)",
-          "window_minutes": "Open-window delay (minutes)"
+          "window_minutes": "Open-window delay (minutes)",
+          "override_minutes": "Keep a change at the thermostat (minutes, 0 = off)"
         }
       },
       "comfort_radiator_pick": {
@@ -214,6 +218,61 @@
           "timeout": "Room sensor timeout (minutes)",
           "input": "Aqara: external temperature input",
           "selector": "Aqara: internal/external sensor selector"
+        }
+      },
+      "comfort_slots_pick": {
+        "title": "Edit time windows",
+        "data": {
+          "item": "Room and thermostat"
+        }
+      },
+      "comfort_slots": {
+        "title": "Time windows · {name}",
+        "description": "{detail}\n\nWithin a window the profile uses its temperature, otherwise the home target. Absence, device, boost, window and manual mode keep priority. Changes take effect after saving.",
+        "menu_options": {
+          "comfort_slot_add": "Add time window",
+          "comfort_slot_pick": "Edit or delete time window",
+          "comfort_slots_save": "Save"
+        }
+      },
+      "comfort_slot_pick": {
+        "title": "Edit time window",
+        "data": {
+          "item": "Time window"
+        }
+      },
+      "comfort_slot": {
+        "title": "Time window",
+        "description": "{detail} · An end before the start runs past midnight; the days refer to the start.",
+        "data": {
+          "days": "Days",
+          "start": "Starts",
+          "end": "Ends",
+          "temperature": "Temperature (°C)",
+          "remove": "Delete this time window"
+        }
+      },
+      "migrate": {
+        "title": "Take over room from old thermostat",
+        "description": "Thermostats that still switch a valve. The assistant copies sensor, valve and setpoint into a room of this installation. The old thermostat and its YAML stay unchanged; switch it off before activating control.",
+        "data": {
+          "item": "Old thermostat"
+        }
+      },
+      "migrate_room": {
+        "title": "Take over room",
+        "description": "Taken from {detail}. An existing room with this valve is updated and gets its own thermostat with this setpoint.",
+        "data": {
+          "name": "Name",
+          "circuit": "Circuit",
+          "sensor": "Room temperature sensor",
+          "valve": "Valve (on = opens)",
+          "driver": "Valve driver",
+          "setpoint": "Setpoint (°C)",
+          "delay": "Valve opening time in seconds",
+          "band": "Stop margin above target in °C",
+          "max_duty": "Maximum duty per window (0.5–1.0)",
+          "extend": "Extend current pulse on sustained demand"
         }
       }
     },
@@ -234,7 +293,16 @@
       "heat_target": "Choose an available thermostat that supports heating.",
       "conflicting_profile": "A profile with an external source cannot have its own rules. A source cannot be another profile target.",
       "radiator_pair": "The external input and sensor selector must belong to the same radiator device.",
-      "radiator_device": "Choose a physical radiator thermostat for this profile."
+      "radiator_device": "Choose a physical radiator thermostat for this profile.",
+      "actuator_conflict": "Switch these thermostats off first, they still switch a valve: {detail}",
+      "invalid_days": "Choose at least one day.",
+      "slots_or_schedule": "Use either an HA schedule or time windows."
+    },
+    "abort": {
+      "no_legacy": "No thermostat found that switches a valve.",
+      "slots_or_schedule": "Time windows were not saved: the profile uses an HA schedule. Remove it under devices, boost & windows first.",
+      "conflicting_profile": "Time windows were not saved: a profile with an external source cannot have its own rules.",
+      "invalid_profile": "Time windows were not saved: invalid profile."
     }
   },
   "entity": {
@@ -277,15 +345,49 @@
           "external": "External rule",
           "source_paused": "External rule paused",
           "source_unavailable": "External source unavailable",
-          "error": "Error"
+          "error": "Error",
+          "override": "Changed at thermostat"
         }
       },
       "boost_end": {
         "name": "Boost ends"
       },
+      "override_end": {
+        "name": "Override ends"
+      },
       "radiator_target": {
         "name": "Corrected radiator setpoint"
       }
+    }
+  },
+  "selector": {
+    "weekday": {
+      "options": {
+        "mon": "Monday",
+        "tue": "Tuesday",
+        "wed": "Wednesday",
+        "thu": "Thursday",
+        "fri": "Friday",
+        "sat": "Saturday",
+        "sun": "Sunday"
+      }
+    },
+    "device_program": {
+      "options": {
+        "ignore": "Ignore",
+        "warn": "Warn",
+        "force_manual": "Switch to manual (heat) in active control"
+      }
+    }
+  },
+  "issues": {
+    "device_program": {
+      "title": "{name}: thermostat follows its own weekly program",
+      "description": "{thermostat} is in auto mode or a program preset. Its program overrides the setpoint of the profile {name} at every switching point. Set the thermostat to heat/manual, or choose \"Switch to manual\" for the weekly program in the profile. Its program is not imported."
+    },
+    "actuator_conflict": {
+      "title": "{room}: valve still switched by an old thermostat",
+      "description": "{valve} is still switched by {thermostats}. Two controllers would fight over the valve. Use \"Take over room from old thermostat\" under Configure to copy sensor, valve and setpoint, then switch the old thermostat off. Its YAML can stay. Active control can only be switched on once no old thermostat drives a valve."
     }
   }
 }

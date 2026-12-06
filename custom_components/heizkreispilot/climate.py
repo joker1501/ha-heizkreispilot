@@ -58,6 +58,10 @@ class RoomClimate(RestoreClimate):
             old = await self.async_get_last_state()
             if old and old.state == HVACMode.HEAT:
                 self._attr_hvac_mode = HVACMode.HEAT
+        elif "setpoint" in self.room:
+            # Taken over from an earlier thermostat by the assistant.
+            self._attr_native_target_temperature = round(self.room["setpoint"], 1)
+            self._attr_hvac_mode = HVACMode.HEAT
         self.rt.controls[self.key] = (self.hvac_mode, self.native_target_temperature)
         self.async_on_remove(
             async_track_state_change_event(
