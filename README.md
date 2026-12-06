@@ -1,0 +1,42 @@
+# HeizkreisPilot
+
+HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
+
+**Stand 0.1.0, erste Testversion.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+
+## Installation
+
+1. Kopiere den Ordner `custom_components/heizkreispilot` aus dem Paket in den gleichnamigen Unterordner deines Home-Assistant-Konfigurationsordners. Neben `configuration.yaml` liegt dann `custom_components/heizkreispilot/manifest.json`.
+2. Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → HeizkreisPilot**.
+3. Vergib einen Namen. Wenn du bereits ein Heizungsprofil als JSON-Datei hast, kannst du es in diesem Dialog laden.
+4. Öffne **Konfigurieren → Heizkreis hinzufügen**. Gib dem Verteiler einen Namen und stelle ein, wie viele Ventile dort gleichzeitig eingeschaltet sein dürfen.
+5. Lege unter **Raum hinzufügen** für jeden Raum den Heizkreis, Temperatursensor und Ventilschalter fest. Ein neues Raumthermostat startet ausgeschaltet mit 20 °C als einstellbarem Sollwert. Alternativ wählst du einen bestehenden Thermostat als Sollwertquelle. Dessen ursprüngliche ID und Zeitpläne bleiben verwendbar. Die Sollwertquelle darf denselben Aktor nicht zusätzlich schalten.
+6. Ergänze bei Bedarf Außen- und Vorlauftemperatursensor und richte die Pumpen ein. Temperaturquellen benötigen eine gültige Temperatureinheit. HA rechnet sie intern in Celsius um.
+
+## Ventile und Pumpen
+
+**Ventile.** Die Integration unterstützt schaltbare, stromlos geschlossene Stellantriebe. Bei Homematic IP Local setzt sie vor jedem Start `homematicip_local.switch_set_on_time`. Ein fehlgeschlagener Timer verhindert den Start. Bei gewöhnlichen `switch`-Ventilen plant HA das Ausschalten. Bei einem HA-Ausfall kann ein gewöhnlicher Ausgang bis zur Rückkehr von HA eingeschaltet bleiben. Für eine autonome Abschaltgrenze braucht er einen Gerätetimer. Modulierende 0–10-V-Ventile benötigen einen anderen Treiber.
+
+**Relaispumpe.** Wähle den Pumpenschalter, die versorgten Kreise und die Öffnungszeit. Die Pumpe startet, sobald mindestens ein Ventilschalter dieser Kreise für die eingestellte Dauer eingeschaltet ist. Meldet kein Ventil mehr einen offenen Weg, bekommt die Pumpe einen Ausschaltbefehl. Das Verfahren setzt Anlagen voraus, bei denen die Umwälzpumpe so geschaltet werden darf. Die Ventilstellung wird aus der Schalterrückmeldung und Öffnungszeit abgeleitet.
+
+**Druckgeregelte Pumpe.** Wähle die vorhandene Soll-Förderhöhe als `number` in Metern, die Entitäten für Betriebs- und Regelungsart und die beiden erlaubten Zustandswerte. Verwende die Rohwerte aus den HA-Entwicklerwerkzeugen. Fördergrenzen, Zuschlag je offenem Ventil und Nachtzeiten sind einstellbar. Die Regelung prüft die Sollwert-Rückmeldung und hält bei manueller Betriebsart, falscher Regelungsart oder unklaren Ventilzuständen weitere Druckänderungen zurück. Optional zeichnet sie Förderhöhe, Durchfluss, Leistung und Drehzahl von vorhandenen Sensoren auf. Die Kommunikation mit der Pumpe übernimmt deren Geräteintegration.
+
+## Raumregelung und Diagnose
+
+Der Regler plant alle fünf Minuten über drei Stunden voraus. Er berücksichtigt die Verzögerung von Ventil und Estrich, Mindestlaufzeit, Schaltpause und freie Plätze am Verteiler. Standardmäßig dauert ein Heizfenster 20 Minuten, ein Impuls mindestens 10 Minuten und die Pause zwischen zwei Impulsen mindestens 5 Minuten. Die Abschaltgrenze für einen zu warmen Raum hat Vorrang. Offene Impulse lassen sich pro Raum bei anhaltendem Bedarf verlängern.
+
+Das Wärmemodell nutzt Außen- und Vorlauftemperatur für das Lernen. Es übernimmt neue Parameter erst nach einem Vergleich mit zeitlich späteren Beobachtungen. Ohne diese Zusatzsensoren arbeitet die Vorhersage mit Ersatzannahmen. Bei einem unbrauchbaren Raumsensor kann der Regler mit einer begrenzten, historisch oder durch das validierte Modell gestützten Grundlast weiterlaufen. Fehlt diese Grundlage, fordert er das Ausschalten des Raums an. Der Notbetrieb ist in der aktuellen Version auf 72 Stunden pro durchgehender Laufzeitepisode und höchstens 50 % Grundlast begrenzt.
+
+Jeder Raum erhält einen Entscheidungssensor. Seine Attribute zeigen unter anderem die vorhergesagte Mindest- und Höchsttemperatur, die geschätzte Wartezeit und die gemeldete Ventilstellung. Der Pumpensensor zeigt den angestrebten Zustand bzw. die Soll-Förderhöhe. Eine in HA separat gemessene Leistung oder ein Wärmemengenzähler ist für eine Verbrauchsauswertung aussagekräftiger als Ventillaufzeit.
+
+## Übergabe und Rückkehr
+
+Prüfe in der Beobachtung die Raumzuordnungen, Temperaturen, Sollwerte und Pumpenrückmeldungen. Beende für den aktiven Betrieb die bisherigen Regler für genau diese Ventile und Pumpen. Geräteintegrationen für Aktor und Pumpe müssen weiterlaufen. Öffne dann **Konfigurieren → Betriebsart wechseln**, bestätige die Übergabe und aktiviere die Steuerung. Beobachte die erste Anforderung bis zur Ventilrückmeldung und die Reaktion der zugeordneten Pumpe.
+
+Zur Rückkehr zuerst in den Beobachtungsmodus wechseln und anschließend die bisherigen Regler reaktivieren. Beim geordneten Entladen gibt HeizkreisPilot einfache Schaltausgänge durch einen Ausschaltbefehl frei. Ein bereits gestarteter Homematic-Impuls kann bis zu seiner hardwareseitig gesetzten Dauer auslaufen. Eine Druckpumpe behält ihren letzten übernommenen Sollwert.
+
+Private Modelle und Laufzeitprotokolle liegen unter `heizkreispilot_data/<Eintrags-ID>` im HA-Konfigurationsordner. Die Integration benötigt keinen Zugriff auf die Dateien einer bestehenden AppDaemon-Installation.
+
+## Entwicklung
+
+Der Installationsordner enthält den vollständigen Quellcode. Die Simulationstests laufen ab Python 3.12 mit `python -m unittest discover -s tests -v`. Unter Windows wird zusätzlich das Paket `tzdata` benötigt. Die Tests simulieren Aktoren, Zeiten und Pumpenrückmeldungen. Für Installations- und Hardwaretests ist eine HA-Instanz mit den jeweiligen Geräteintegrationen erforderlich.
