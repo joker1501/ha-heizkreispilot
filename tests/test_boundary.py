@@ -41,6 +41,7 @@ def adapters():
         "core": dict(callback=lambda f: f),
         "helpers.dispatcher": dict(async_dispatcher_send=lambda *a: None),
         "helpers.event": dict(
+            async_call_later=lambda *a: lambda: None,
             async_track_state_change_event=lambda *a: lambda: None,
             async_track_time_interval=lambda *a: lambda: None,
         ),
@@ -50,6 +51,28 @@ def adapters():
         modules[key] = mod(key, **symbols)
     with patch.dict(sys.modules, modules):
         yield importlib.import_module(PKG + ".runtime")
+
+
+class Bus:
+    """One-time listeners like HA: removed before they run, removable only once."""
+
+    def __init__(self):
+        self.listeners = []
+
+    def async_listen_once(self, event_type, func):
+        self.listeners.append(func)
+
+        def remove():
+            if func not in self.listeners:
+                raise AssertionError("listener removed twice")
+            self.listeners.remove(func)
+
+        return remove
+
+    async def fire(self):
+        for func in list(self.listeners):
+            self.listeners.remove(func)
+            await func(None)
 
 
 class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
@@ -74,12 +97,19 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
                 units=types.SimpleNamespace(temperature_unit="°C"),
             ),
             services=types.SimpleNamespace(async_call=service),
+            bus=Bus(),
         )
         self.hass.async_add_executor_job = lambda f, *args: self.loop.run_in_executor(
             self.pool, f, *args
         )
+        self.tasks = []
         self.entry = types.SimpleNamespace(
-            data={"profile": self.cfg}, options={"active": True}, entry_id="test"
+            data={"profile": self.cfg},
+            options={"active": True},
+            entry_id="test",
+            async_create_background_task=lambda hass, coro, name: self.tasks.append(
+                self.loop.create_task(coro)
+            ),
         )
         self.rt = module.Runtime(self.hass, self.entry)
         self.rt.controls = {"a": ("heat", 22), "b": ("heat", 22), "c": ("heat", 22)}
@@ -320,3 +350,70 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
             if (domain, name) == ("switch", "turn_off")
         }
         self.assertEqual(off, {"switch.b", "switch.c", "switch.pump"})
+
+    async def test_stop_event_and_unload_release_outputs_once(self):
+        await self.rt.start()
+        await asyncio.gather(*self.tasks)
+        await self.hass.bus.fire()
+        self.assertTrue(self.rt.stopping)
+        self.assertIsNone(self.rt.stop_listener)
+        await self.rt.stop()  # the entry unload after an HA stop is a no-op
+        off = [
+            d["entity_id"]
+            for domain, name, d in self.calls
+            if (domain, name) == ("switch", "turn_off")
+        ]
+        self.assertEqual(sorted(off), ["switch.b", "switch.c", "switch.pump"])
+
+    async def test_reload_removes_stop_listener(self):
+        await self.rt.start()
+        await asyncio.gather(*self.tasks)
+        await self.rt.stop()
+        self.assertEqual(self.hass.bus.listeners, [])
+
+    async def test_input_changes_are_coalesced(self):
+        manager = self.rt.comfort
+        comfort = sys.modules[type(manager).__module__]
+        manager.rules = {
+            "office": {
+                "name": "Office",
+                "target": "climate.trv",
+                "home": 21,
+                "away": 18,
+                "people": ["person.a"],
+                "windows": ["binary_sensor.window"],
+                "window_temp": 12,
+                "window_minutes": 0,
+                "schedule": "schedule.office",
+                "scheduled": 22,
+            }
+        }
+        watched, scheduled = [], []
+
+        def track(hass, ids, func):
+            watched.extend(ids)
+            return lambda: None
+
+        def later(hass, delay, action):
+            scheduled.append(action)
+            return lambda: scheduled.remove(action)
+
+        self.state("climate.trv", "heat")
+        self.states["climate.trv"].attributes.update(temperature=21)
+        self.state("person.a", "home")
+        self.state("binary_sensor.window", "on")
+        with (
+            patch.object(comfort, "async_track_state_change_event", track),
+            patch.object(comfort, "async_call_later", later),
+        ):
+            manager.start()
+            manager.request_update()
+            self.assertEqual(
+                set(watched),
+                {"person.a", "binary_sensor.window", "schedule.office"},
+            )
+            self.assertEqual(len(scheduled), 1)
+            await scheduled.pop()(None)
+        self.assertIsNone(manager.pending)
+        self.assertEqual(self.rt.reports["comfort_office"]["phase"], "window")
+        self.assertEqual(self.calls[-1][2]["temperature"], 12)

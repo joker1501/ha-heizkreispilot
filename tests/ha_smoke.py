@@ -1,6 +1,9 @@
 """Boot an isolated HA and exercise the real setup, options and climate platforms."""
 
 import asyncio
+import importlib
+import json
+import logging
 from pathlib import Path
 import shutil
 import tempfile
@@ -13,11 +16,27 @@ ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "heizkreispilot"
 
 
+class Warnings(logging.Handler):
+    """Collect HA warnings about this integration, e.g. deprecated entity APIs."""
+
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.messages = []
+
+    def emit(self, record):
+        message = record.getMessage()
+        if DOMAIN in message and "has not been tested" not in message:
+            self.messages.append(message)
+
+
 async def run(folder):
     hass = await bootstrap.async_setup_hass(
         runner.RuntimeConfig(config_dir=str(folder), skip_pip=True)
     )
     assert hass is not None
+    # Attach after bootstrap so HA still installs its own console logging.
+    warnings = Warnings()
+    logging.getLogger().addHandler(warnings)
     await hass.async_start()
     try:
         assert not hass.config.recovery_mode
@@ -186,7 +205,13 @@ async def run(folder):
         )
         assert float(hass.states.get(command).state) > 21
         assert hass.states.get("climate.test_radiator").attributes["temperature"] == 19
+        diagnostics = importlib.import_module(f"custom_components.{DOMAIN}.diagnostics")
+        report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+        json.dumps(report)
+        assert set(report["models"]) == set(entry.options["profile"]["rooms"])
+        assert report["active"] is False and report["reports"]
         assert await hass.config_entries.async_unload(entry.entry_id)
+        assert not warnings.messages, warnings.messages
     finally:
         await hass.async_stop()
 

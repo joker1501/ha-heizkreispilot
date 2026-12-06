@@ -107,6 +107,7 @@ class Runtime:
         self.running = False
         self.lanes = [Lane(self, None)] + [Lane(self, k) for k in self.profile["pumps"]]
         self.unsubs = []
+        self.stop_listener = None
         self.comfort = ComfortProfiles(self)
 
     def signal(self, key):
@@ -166,8 +167,8 @@ class Runtime:
         self.unsubs.append(
             async_track_time_interval(self.hass, self._timer, timedelta(seconds=1))
         )
-        self.unsubs.append(
-            self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self.stop)
+        self.stop_listener = self.hass.bus.async_listen_once(
+            EVENT_HOMEASSISTANT_STOP, self._ha_stop
         )
         for lane in self.lanes:
             await lane.run(initial=True)
@@ -178,6 +179,11 @@ class Runtime:
     @callback
     def _timer(self, now):
         self.wake()
+
+    async def _ha_stop(self, event):
+        # HA has already removed this one-time listener. Removing it again logs an error.
+        self.stop_listener = None
+        await self.stop()
 
     async def async_service(self, pump_key, service, data):
         if self.stopping or not self.active:
@@ -265,11 +271,14 @@ class Runtime:
         await self.hass.services.async_call(domain, name, data, blocking=True)
         return True
 
-    async def stop(self, event=None):
+    async def stop(self):
         if self.stopping:
             return
         self.stopping = True
         await self.comfort.stop()
+        if self.stop_listener is not None:
+            self.stop_listener()
+            self.stop_listener = None
         for unsub in self.unsubs:
             unsub()
         self.unsubs.clear()

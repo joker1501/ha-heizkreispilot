@@ -11,6 +11,7 @@ from homeassistant.const import UnitOfTemperature
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.core import callback
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_time_interval,
 )
@@ -19,6 +20,10 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .radiator import Radiator
 
 _LOGGER = logging.getLogger(__name__)
+# Rule inputs that change the target. A change is evaluated after a short pause,
+# so a flapping contact cannot send a setpoint on every edge.
+INPUTS = ("home_signal", "guest", "manual", "manual_value", "device", "schedule")
+SETTLE_SECONDS = 2
 
 
 def presence(rule, states, now, since):
@@ -50,22 +55,48 @@ class ComfortProfiles:
         self.boost_end = {}
         self.radiator = Radiator(runtime)
         self.lock = asyncio.Lock()
+        self.again = False
+        self.pending = None
+
+    def inputs(self):
+        ids = set()
+        for rule in self.rules.values():
+            ids.update(rule.get("people", ()))
+            ids.update(rule.get("windows", ()))
+            ids.update(rule[f] for f in INPUTS if rule.get(f))
+            if rule.get("reference") and rule["reference"] != rule["target"]:
+                ids.add(rule["reference"])
+        return ids
 
     def start(self):
-        if self.rules:
-            self.rt.unsubs.append(
-                async_track_time_interval(
-                    self.rt.hass, self.update, timedelta(seconds=15)
-                )
-            )
-
+        if not self.rules:
+            return
+        hass = self.rt.hass
+        self.rt.unsubs.append(
+            async_track_time_interval(hass, self.update, timedelta(seconds=15))
+        )
         triggers = {rule["boost"] for rule in self.rules.values() if rule.get("boost")}
         if triggers:
             self.rt.unsubs.append(
-                async_track_state_change_event(
-                    self.rt.hass, list(triggers), self.on_boost
-                )
+                async_track_state_change_event(hass, list(triggers), self.on_boost)
             )
+        if inputs := self.inputs():
+            self.rt.unsubs.append(
+                async_track_state_change_event(hass, list(inputs), self.request_update)
+            )
+        self.request_update()
+
+    @callback
+    def request_update(self, event=None):
+        """Evaluate all profiles soon, coalescing bursts of input changes."""
+        if self.pending is None and not self.rt.stopping:
+            self.pending = async_call_later(
+                self.rt.hass, SETTLE_SECONDS, self._requested
+            )
+
+    async def _requested(self, _now):
+        self.pending = None
+        await self.update(None)
 
     @callback
     def on_boost(self, event):
@@ -78,6 +109,7 @@ class ComfortProfiles:
         for key, rule in self.rules.items():
             if rule.get("boost") == new.entity_id:
                 self.boost_end[key] = time.time() + 60 * rule["boost_minutes"]
+        self.request_update()
 
     def read(self, entity_id):
         state = self.rt.hass.states.get(entity_id) if entity_id else None
@@ -154,25 +186,38 @@ class ComfortProfiles:
         return phase, rule["home"], {}
 
     async def stop(self):
+        if self.pending is not None:
+            self.pending()
+            self.pending = None
         async with self.lock:
             pass
 
-    async def update(self, _now):
-        if self.lock.locked() or self.rt.stopping:
+    async def update(self, _now=None):
+        if self.rt.stopping:
+            return
+        if self.lock.locked():
+            # Re-evaluate once the running pass is done instead of dropping the change.
+            self.again = True
             return
         async with self.lock:
-            for key, rule in self.rules.items():
-                if self.rt.stopping:
-                    return
-                try:
-                    report = await self.apply(key, rule)
-                except Exception:
-                    _LOGGER.exception("Setpoint profile failed for %s", rule["target"])
-                    report = {"phase": "error"}
-                signal = "comfort_" + key
-                if self.rt.reports.get(signal) != report:
-                    self.rt.reports[signal] = report
-                    async_dispatcher_send(self.rt.hass, self.rt.signal(signal))
+            self.again = True
+            while self.again and not self.rt.stopping:
+                self.again = False
+                await self.evaluate()
+
+    async def evaluate(self):
+        for key, rule in self.rules.items():
+            if self.rt.stopping:
+                return
+            try:
+                report = await self.apply(key, rule)
+            except Exception:
+                _LOGGER.exception("Setpoint profile failed for %s", rule["target"])
+                report = {"phase": "error"}
+            signal = "comfort_" + key
+            if self.rt.reports.get(signal) != report:
+                self.rt.reports[signal] = report
+                async_dispatcher_send(self.rt.hass, self.rt.signal(signal))
 
     async def apply(self, key, rule):
         hass = self.rt.hass

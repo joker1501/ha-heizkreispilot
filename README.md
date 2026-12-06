@@ -6,6 +6,8 @@ HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege
 
 ## Installation
 
+Voraussetzung ist Home Assistant 2026.11 oder neuer.
+
 In HACS unter **Benutzerdefinierte Repositories** dieses [GitHub-Repository](https://github.com/joker1501/ha-heizkreispilot) als **Integration** hinzufügen und HeizkreisPilot herunterladen. Nach einem Neustart von Home Assistant mit Schritt 2 fortfahren. Für die manuelle Installation bei Schritt 1 beginnen.
 
 1. Kopiere den Ordner `custom_components/heizkreispilot` aus dem Paket in den gleichnamigen Unterordner deines Home-Assistant-Konfigurationsordners. Neben `configuration.yaml` liegt dann `custom_components/heizkreispilot/manifest.json`.
@@ -39,7 +41,7 @@ Jedes Profil zeigt den berechneten Sollwert als Sensor sowie die Phase in seinen
 | Zuhause und Gäste | Personen und ein gemeinsames Zuhause-Signal lassen sich kombinieren. Der Gastschalter hält den Raum im Zuhause-Betrieb. |
 | Wochenplan und Handbetrieb | Ein aktiver HA-Wochenplan liefert die eingestellte Temperatur oder die Zahl aus den Blockdaten unter `temperature` in °C. Ein Handschalter kann einen Zahlenhelfer als Sollwert wählen. |
 
-Ein offenes Fenster hat Vorrang. Danach folgen Zeitboost, Handsollwert, Abwesenheit, Gerätekomfort und Wochenplan. Während einer kurzen Auslösung oder nach Ablauf des Boosts berechnet die Integration das dann gültige Profil. Zeitboosts gelten bis zum Ende oder bis zum nächsten Integrationsneustart. Die laufende Heizungsanlage benötigt weiterhin pro Thermostat einen zuständigen Sollwertgeber.
+Änderungen an Fensterkontakten, Personen, Schaltern, Wochenplan oder externer Sollwertquelle wertet HeizkreisPilot nach etwa zwei Sekunden aus. Zusätzlich prüft er alle Profile alle 15 Sekunden. Ein offenes Fenster hat Vorrang. Danach folgen Zeitboost, Handsollwert, Abwesenheit, Gerätekomfort und Wochenplan. Während einer kurzen Auslösung oder nach Ablauf des Boosts berechnet die Integration das dann gültige Profil. Zeitboosts gelten bis zum Ende oder bis zum nächsten Integrationsneustart. Die laufende Heizungsanlage benötigt weiterhin pro Thermostat einen zuständigen Sollwertgeber.
 
 Auf der Profil-Geräteseite erscheinen **Profilsollwert**, **Grund für Sollwert** und bei eingerichtetem Boost **Boost endet**. Diese Entitäten lassen sich als native HA-Kacheln zu einem Dashboard hinzufügen. In den Sensorattributen stehen außerdem die verbleibenden Boost-Minuten und die Information, ob der Thermostat den Sollwert bestätigt hat.
 
@@ -66,6 +68,8 @@ Der Regler plant alle fünf Minuten über drei Stunden voraus. Er berücksichtig
 Das Wärmemodell nutzt Außen- und Vorlauftemperatur für das Lernen. Es übernimmt neue Parameter erst nach einem Vergleich mit zeitlich späteren Beobachtungen. Ohne diese Zusatzsensoren arbeitet die Vorhersage mit Ersatzannahmen. Bei einem unbrauchbaren Raumsensor kann der Regler mit einer begrenzten, historisch oder durch das validierte Modell gestützten Grundlast weiterlaufen. Fehlt diese Grundlage, fordert er das Ausschalten des Raums an. Der Notbetrieb ist in der aktuellen Version auf 72 Stunden pro durchgehender Laufzeitepisode und höchstens 50 % Grundlast begrenzt.
 
 Jeder Raum erhält einen Entscheidungssensor. Seine Attribute zeigen unter anderem die vorhergesagte Mindest- und Höchsttemperatur, die geschätzte Wartezeit und die gemeldete Ventilstellung. Der Pumpensensor zeigt den angestrebten Zustand bzw. die Soll-Förderhöhe. Eine in HA separat gemessene Leistung oder ein Wärmemengenzähler ist für eine Verbrauchsauswertung aussagekräftiger als Ventillaufzeit.
+
+Unter **Einstellungen → Geräte & Dienste → HeizkreisPilot → ⋮ → Diagnose herunterladen** erhältst du das Profil, die aktuellen Entscheidungen und die gelernten Raummodelle als JSON-Datei. Personen-Entitäten sind darin unkenntlich gemacht. Die laufenden Regelmeldungen jedes Raums erscheinen im HA-Protokoll auf Stufe `debug` für `custom_components.heizkreispilot`.
 
 ## Übergabe und Rückkehr
 

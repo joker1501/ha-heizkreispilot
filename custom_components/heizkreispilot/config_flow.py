@@ -355,11 +355,10 @@ class Options(config_entries.OptionsFlow):
                 }
             else:
                 rule.pop("radiator", None)
-            if error is None:
-                try:
-                    return self.save(data, self.active)
-                except ValueError as exc:
-                    error = str(exc)
+            try:
+                return self.save(data, self.active)
+            except ValueError as exc:
+                error = str(exc)
         fields = [
             ("sensor", entity("sensor"), False),
             ("band", number(0.1, 1, 0.05), False),
@@ -488,17 +487,22 @@ class Options(config_entries.OptionsFlow):
         )
 
     async def async_step_environment(self, user_input=None):
+        error = None
         if user_input is not None:
             data = deepcopy(dict(self.profile))
             for field in ("outdoor", "flow"):
                 data.pop(field, None)
             data.update(user_input)
-            return self.save(data)
+            try:
+                return self.save(data)
+            except ValueError as exc:
+                error = str(exc)
         return form(
             self,
             "environment",
             [(k, entity("sensor"), False) for k in ("outdoor", "flow")],
-            self.profile,
+            user_input if user_input is not None else self.profile,
+            error,
         )
 
     def item(self, group):

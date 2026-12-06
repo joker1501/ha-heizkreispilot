@@ -1242,7 +1242,8 @@ class Room(Component):
         )
         self.log(
             f"[FBH-KI V5] {self.valve_switch} T={T:.2f} SP={SP:.2f} err={err:+.2f} "
-            f"trend={trend_h:+.2f}/h request={eff}s HOLD={self._hold_active} allocation_limited={self._allocation_limited}"
+            f"trend={trend_h:+.2f}/h request={eff}s HOLD={self._hold_active} allocation_limited={self._allocation_limited}",
+            level="DEBUG",
         )
 
     # ---------- sensor supervision / fallback / notifications ----------
@@ -1595,7 +1596,8 @@ class Room(Component):
             self._last_reason = reason
         est = f" model_T={th.shadow:.2f}" if th.shadow is not None else ""
         self.log(
-            f"[FBH-FB] {self.valve_switch} duty={fb['duty']:.0%} credit={fb['credit']:.0f}s action={eff}s{est}"
+            f"[FBH-FB] {self.valve_switch} duty={fb['duty']:.0%} credit={fb['credit']:.0f}s action={eff}s{est}",
+            level="DEBUG",
         )
         if now - self._thermal_last_save >= self.window_seconds:
             self._save_model()
@@ -1702,7 +1704,8 @@ class Room(Component):
                 f"[FBH-MPC] {self.valve_switch} T={T:.2f} SP={SP:.2f} action={action} "
                 f"forecast={plan['predicted_min']:.2f}..{plan['predicted_max']:.2f} "
                 f"stored_heat={plan['residual_heat_c_h']:.3f}C/h tau={plan['tau_minutes']}min "
-                f"validated={thermal.validated} samples={len(thermal.observations)}"
+                f"validated={thermal.validated} samples={len(thermal.observations)}",
+                level="DEBUG",
             )
         except Exception as exc:
             # Do not leave queued model decisions alive after a planning error.
