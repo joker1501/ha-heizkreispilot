@@ -1,0 +1,76 @@
+{
+ "calls": [],
+ "decisions": [
+  [30, "room_5f0c1a", "heat", 1080, null],
+  [30, "room_9b72e4", "heat", 1080, null],
+  [30, "room_c3d815", "heat", 1080, null],
+  [30, "room_e0a947", "stop", 0, null],
+  [30, "pump_p", "off", 0],
+  [4230, "room_e0a947", "wait", 0, null],
+  [10230, "room_e0a947", "heat", 1080, null],
+  [12630, "room_e0a947", "heat", 792, null],
+  [13230, "room_e0a947", "heat", 1080, null],
+  [21630, "room_5f0c1a", "paused", 0, "Thermostat mode off"],
+  [25230, "room_5f0c1a", "heat", 1080, null],
+  [28830, "room_c3d815", "paused", 0, "Room temperature invalid"],
+  [36030, "room_c3d815", "heat", 1080, null],
+  [72030, "room_e0a947", "paused", 0, "Room temperature invalid"],
+  [79230, "room_e0a947", "heat", 1080, null]
+ ],
+ "models": {
+  "5f0c1a": {
+    "bias": 0.0,
+    "gain": 0.6,
+    "loss": 0.006,
+    "tau_index": 2,
+    "validated": false,
+    "validation_3h_rmse": null,
+    "validation_rmse": null
+  },
+  "9b72e4": {
+    "bias": 0.0,
+    "gain": 0.6,
+    "loss": 0.006,
+    "tau_index": 2,
+    "validated": false,
+    "validation_3h_rmse": null,
+    "validation_rmse": null
+  },
+  "c3d815": {
+    "bias": 0.0,
+    "gain": 0.6,
+    "loss": 0.006,
+    "tau_index": 2,
+    "validated": false,
+    "validation_3h_rmse": null,
+    "validation_rmse": null
+  },
+  "e0a947": {
+    "bias": 0.0,
+    "gain": 0.6,
+    "loss": 0.006,
+    "tau_index": 2,
+    "validated": false,
+    "validation_3h_rmse": null,
+    "validation_rmse": null
+  }
+},
+ "history": {
+  "5f0c1a": {
+    "rows": 67,
+    "sha256": "81b8f506fdd95f3fa37d4c0fa02749903c2fa35e0a9dab173737050ce27b889e"
+  },
+  "9b72e4": {
+    "rows": 71,
+    "sha256": "dc0f04a4a207191c565957b64b83cc800444d2b499c5f6fda992564d8695ca0e"
+  },
+  "c3d815": {
+    "rows": 64,
+    "sha256": "254bc17b2164034f921a4c5d47e496e97628dfdffbb15929d8ec25f6220fb2a3"
+  },
+  "e0a947": {
+    "rows": 64,
+    "sha256": "6e66d501bb22cd1384956087ec7dfefa407712311f9d1dd666e50ae06902fdbc"
+  }
+}
+}
