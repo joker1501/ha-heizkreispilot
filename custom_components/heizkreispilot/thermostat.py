@@ -1,6 +1,5 @@
 # FBH: adaptive thermal-mass prediction + HM pulse-aware receding horizon.
 # Replan every 5 minutes; actual pulses remain >=10 min ON / >=5 min OFF.
-# PI/linear forecast remains an explicitly configurable fallback, disabled here.
 import os
 import json
 import time
@@ -516,7 +515,6 @@ class Room(Component):
         self.outdoor_temp = str(self.args["outdoor_temp"])
         self.flow_temp = str(self.args["flow_temp"])
 
-        self.predictive_enabled = bool(self.args.get("predictive_enabled", True))
         self.control_seconds = max(
             60, int(self.args.get("control_interval_seconds", 300))
         )
@@ -526,105 +524,34 @@ class Room(Component):
         self._prediction = None
         self._thermal = None
         self._thermal_last_save = 0
-        # window
+        # Pulse grid of the manager; also the length of one history record.
         self.window_minutes = int(self.args.get("window_minutes", 20))
         self.window_seconds = int(self.window_minutes * 60)
-        self.horizon_windows = int(self.args.get("horizon_windows", 3))
 
         # comfort
         self.band = float(self.args.get("band", 0.20))
         self.max_duty = float(self.args.get("max_duty", 0.90))
 
         # delay
-        self.delay_file = str(
-            self.args.get("delay_file", "/conf/apps/fbh_open_delay.json")
-        )
+        self.delay_file = str(self.args["delay_file"])
         self.open_delay_initial = int(self.args.get("open_delay_initial", 180))
         self.open_delay = self._read_open_delay()
         self.open_delay_factor = float(self.args.get("open_delay_factor", 0.60))
         self.open_delay_factor = max(0.0, min(1.0, self.open_delay_factor))
 
-        # effective limits
-        self.eff_min = int(self.args.get("eff_min_seconds", 300))
-        # eff_max: maximal effektive Wärme im Fenster (window - od_eff)
-        self.eff_max = int(self.args.get("eff_max_seconds", 0))  # 0 = auto
-        self.min_effective_hold = int(
-            self.args.get("min_effective_hold", 900)
-        )  # für "viel heizen" checks
-
-        # PI gains (sehr konservativ starten; wird über tuning/supervisor verfeinert)
-        self.kp = float(self.args.get("kp", 0.40))
-        self.ki = float(self.args.get("ki", 0.06))
-        self.i_leak = float(self.args.get("i_leak", 0.03))
-        self.i_limit = float(self.args.get("i_limit", 3.0))
-        self.I = 0.0
-
-        # forecast blend
-        self.forecast_blend = float(self.args.get("forecast_blend", 0.55))  # 0..1
-
-        # feedforward (klein!)
-        self.ff_outdoor = float(
-            self.args.get("ff_outdoor", 0.03)
-        )  # Einfluss pro °C unter Tout_ref
-        self.ff_flow = float(
-            self.args.get("ff_flow", 0.03)
-        )  # Einfluss pro °C unter Tflow_ref
-        self.tout_ref = float(self.args.get("tout_ref", 0.0))
-        self.tflow_ref = float(self.args.get("tflow_ref", 35.0))
-
-        # anti overshoot
-        self.overshoot_stop = float(
-            self.args.get("overshoot_stop", 0.05)
-        )  # wenn T >= SP-0.05 -> stark bremsen
-        self.trend_stop_h = float(
-            self.args.get("trend_stop_h", 0.50)
-        )  # °C/h stark steigend -> bremsen
-
-        # HOLD
-        self.hold_err_on = float(self.args.get("hold_err_on", 0.30))
-        self.hold_err_off = float(self.args.get("hold_err_off", 0.12))
-        self.hold_min_progress = float(self.args.get("hold_min_progress", 0.03))
-        self.hold_eff_threshold = int(self.args.get("hold_eff_threshold", 900))
-        self._hold_active = False
+        # Effective heat per window. 0 = limited by window, max_duty and manager.
+        self.eff_max = int(self.args.get("eff_max_seconds", 0))
 
         # history/model
-        self.history_file = self.args.get("history_file")
-        if not self.history_file:
-            safe = self.valve_switch.replace(".", "_").replace("/", "_")
-            self.history_file = f"/conf/apps/fbh_hist_{safe}.jsonl"
-
-        self.model_file = str(
-            self.args.get(
-                "model_file",
-                f"/conf/apps/fbh_model_{self.valve_switch.replace('.', '_')}_v5.json",
-            )
-        )
-
-        self.hist_keep = int(self.args.get("history_keep", 2000))
-        self.search_n = int(self.args.get("search_n", 400))
-        self.learn_blend = float(self.args.get("learn_blend", 0.15))
-        self.min_samples_gain = int(self.args.get("min_samples_gain", 10))
-        self.min_samples_drift = int(self.args.get("min_samples_drift", 10))
-
-        self.gain_floor = float(self.args.get("gain_floor", 0.003))
-        self.gain_ceil = float(self.args.get("gain_ceil", 0.12))
-
-        self._hist = deque(maxlen=self.hist_keep)
+        self.history_file = str(self.args["history_file"])
+        self.model_file = str(self.args["model_file"])
+        self._hist = deque(maxlen=int(self.args.get("history_keep", 2000)))
         self._hist_loaded = False
         self.model = self._load_model()
 
-        # tuning-file optional
-        self.tuning_file = self.args.get("tuning_file")
-        self._base_band = self.band
-        self._base_max_duty = self.max_duty
-        self._base_eff_min = self.eff_min
-        self._base_horizon = self.horizon_windows
         self.sensor_max_age = int(self.args.get("room_sensor_max_age_seconds", 7200))
-        self.thermal_lead_minutes = float(self.args.get("thermal_lead_minutes", 20))
         self._retry_handle = None
         self._last_reason = None
-        self._allocation_limited = False
-        self._samples = deque(maxlen=30)
 
         # Sensor supervision: an unchanged value is only suspicious when the
         # validated thermal model expects a clear change (0.1 K sensors can
@@ -679,9 +606,6 @@ class Room(Component):
 
         # state
         self._pending = None
-        self._last_T = None
-        self._last_ts = None
-        self._last_SP = None
 
         now = time.time()
         valve = self.get_state(self.valve_switch, attribute="all") or {}
@@ -691,27 +615,24 @@ class Room(Component):
         self._last_off_ts = changed if self._valve_state == "off" else now
         self._meter_ts = now
         self._meter_on = self._meter_eff = self._meter_unknown = 0.0
-        if self.predictive_enabled:
-            room = self._to_float(self.get_state(self.room_temp))
-            self._thermal_room = room if room is not None else 22.0
-            self._thermal_outdoor = self._to_float(self.get_state(self.outdoor_temp))
-            self._thermal_flow = self._to_float(self.get_state(self.flow_temp))
-            self._thermal = ThermalPredictor(
-                self._thermal_room, now, self.model.get("thermal_predictor")
-            )
-            self._restore_sensor_state(self.model.get("sensor"))
-            # A valve already on at startup has charged the floor. Retain at
-            # least the amount implied by its observable continuous ON age.
-            if self._valve_state == "on":
-                age = max(0, now - changed - self.open_delay * self.open_delay_factor)
-                source = self._thermal.flow_factor(
-                    self._thermal_flow, self._thermal_room
+        room = self._to_float(self.get_state(self.room_temp))
+        self._thermal_room = room if room is not None else 22.0
+        self._thermal_outdoor = self._to_float(self.get_state(self.outdoor_temp))
+        self._thermal_flow = self._to_float(self.get_state(self.flow_temp))
+        self._thermal = ThermalPredictor(
+            self._thermal_room, now, self.model.get("thermal_predictor")
+        )
+        self._restore_sensor_state(self.model.get("sensor"))
+        # A valve already on at startup has charged the floor. Retain at
+        # least the amount implied by its observable continuous ON age.
+        if self._valve_state == "on":
+            age = max(0, now - changed - self.open_delay * self.open_delay_factor)
+            source = self._thermal.flow_factor(self._thermal_flow, self._thermal_room)
+            for i, tau in enumerate(self._thermal.TAUS):
+                self._thermal.filters[i] = max(
+                    self._thermal.filters[i],
+                    source * (1 - math.exp(-age / (tau * 3600))),
                 )
-                for i, tau in enumerate(self._thermal.TAUS):
-                    self._thermal.filters[i] = max(
-                        self._thermal.filters[i],
-                        source * (1 - math.exp(-age / (tau * 3600))),
-                    )
         self.listen_state(self._on_valve_state, self.valve_switch)
         self.listen_state(self._input_changed, self.climate_entity)
         self.listen_state(
@@ -721,29 +642,19 @@ class Room(Component):
 
         # schedule
         self._schedule_retry(2)
-        interval = (
-            self.control_seconds if self.predictive_enabled else self.window_seconds
-        )
-        self.run_every(self._tick, self._next_window_start(), interval)
+        self.run_every(self._tick, self._next_window_start(), self.control_seconds)
 
         self.log(
-            f"[FBH-KI V5] gestartet | {self.valve_switch} | window={self.window_minutes}min horizon={self.horizon_windows} "
-            f"| band=±{self.band:.2f} PI(kp={self.kp:.2f},ki={self.ki:.2f}) od={self.open_delay}s"
+            f"[FBH-MPC] gestartet | {self.valve_switch} | replan={self.control_seconds}s "
+            f"lookahead={self.prediction_minutes}min band=±{self.band:.2f} "
+            f"od={self.open_delay}s thermal model validated={self._thermal.validated}"
         )
-
-        if self.predictive_enabled:
-            self.log(
-                f"[FBH-MPC] active | replan={self.control_seconds}s lookahead={self.prediction_minutes}min "
-                f"thermal model validated={self._thermal.validated}"
-            )
 
     # ---------- helpers ----------
     def _next_window_start(self):
         now = self.datetime()
         epoch = int(time.time())
-        interval = (
-            self.control_seconds if self.predictive_enabled else self.window_seconds
-        )
+        interval = self.control_seconds
         next_epoch = ((epoch // interval) + 1) * interval
         delay = max(1, next_epoch - epoch)
         return now + timedelta(seconds=delay + 2)
@@ -802,7 +713,7 @@ class Room(Component):
 
     def _account_valve(self, now):
         dt = max(0, now - self._meter_ts)
-        if self._thermal is not None and dt > 0:
+        if dt > 0:
             cursor = self._meter_ts
             opened = (
                 self._last_on_ts or now
@@ -873,29 +784,6 @@ class Room(Component):
             pass
         return max(30, min(600, int(self.open_delay_initial)))
 
-    def _apply_tuning(self):
-        self.band = self._base_band
-        self.eff_min = self._base_eff_min
-        self.max_duty = self._base_max_duty
-        self.horizon_windows = self._base_horizon
-        tf = self.tuning_file
-        if not tf or not os.path.exists(tf):
-            return
-        try:
-            with open(tf, "r", encoding="utf-8") as f:
-                t = json.load(f) or {}
-            # Legacy tuning was derived from requested heat and may be months old.
-            if (
-                t.get("schema_version") != 2
-                or not 0 <= time.time() - float(t.get("updated_at", 0)) <= 7 * 86400
-            ):
-                return
-            cap = self._to_float(t.get("softstart_max_duty"))
-            if cap is not None:
-                self.max_duty = min(self._base_max_duty, max(0.65, cap))
-        except Exception:
-            return
-
     # ---------- history/model ----------
     def _load_history(self):
         if self._hist_loaded:
@@ -933,106 +821,42 @@ class Room(Component):
             self.log(f"[FBH-KI V5] history write failed: {exc}", level="WARNING")
 
     def _load_model(self):
-        default = {
-            "schema_version": 2,
-            "gain_c_per_min": 0.010,
-            "drift_c_per_win": -0.05,
-        }
+        model = {"schema_version": 2}
         try:
             if os.path.exists(self.model_file):
                 with open(self.model_file, "r", encoding="utf-8") as f:
                     d = json.load(f) or {}
                 if d.get("schema_version") == 2:
-                    for k in ("gain_c_per_min", "drift_c_per_win"):
-                        value = self._to_float(d.get(k))
-                        if value is not None:
-                            default[k] = value
-                    if isinstance(d.get("thermal_predictor"), dict):
-                        default["thermal_predictor"] = d["thermal_predictor"]
-                    if isinstance(d.get("sensor"), dict):
-                        default["sensor"] = d["sensor"]
+                    for k in ("thermal_predictor", "sensor"):
+                        if isinstance(d.get(k), dict):
+                            model[k] = d[k]
         except Exception:
             pass
-        return default
+        return model
 
     def _save_model(self):
         try:
             os.makedirs(os.path.dirname(self.model_file), exist_ok=True)
             tmp = self.model_file + ".tmp"
-            if self._thermal is not None:
-                self.model["thermal_predictor"] = self._thermal.snapshot(time.time())
-                seen = getattr(self, "_sensor_seen", None)
-                self.model["sensor"] = dict(
-                    seen=list(seen) if seen else None,
-                    good_at=getattr(self, "_sensor_good_at", None),
-                    latched=getattr(self, "_sensor_latched", None),
-                )
+            self.model["thermal_predictor"] = self._thermal.snapshot(time.time())
+            seen = self._sensor_seen
+            self.model["sensor"] = dict(
+                seen=list(seen) if seen else None,
+                good_at=self._sensor_good_at,
+                latched=self._sensor_latched,
+            )
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.model, f, ensure_ascii=False, indent=2, allow_nan=False)
             os.replace(tmp, self.model_file)
         except Exception as exc:
             self.log(f"[FBH-KI V5] model write failed: {exc}", level="WARNING")
 
-    def _learning_rows(self):
-        self._load_history()
-        now = time.time()
-        for r in list(self._hist)[-self.search_n :]:
-            try:
-                if r.get("schema_version") != 2 or not r.get("learning_eligible"):
-                    continue
-                if not 0 <= now - r["ts_end"] <= 7 * 86400:
-                    continue
-                if not all(
-                    math.isfinite(float(r[k]))
-                    for k in ("eff_seconds", "T_start", "T_end", "duration_s")
-                ):
-                    continue
-                yield r
-            except (ValueError, TypeError, KeyError):
-                continue
-
-    def _estimate_gain(self):
-        samples = []
-        for r in self._learning_rows():
-            eff = r["eff_seconds"]
-            delta = r["T_end"] - r["T_start"]
-            if eff < self.eff_min or not 0.03 <= delta <= 1.0:
-                continue
-            # Separate the estimated background loss from heating response.
-            drift = (
-                self.model["drift_c_per_win"] * r["duration_s"] / self.window_seconds
-            )
-            gain = (delta - drift) / (eff / 60.0)
-            if self.gain_floor <= gain <= self.gain_ceil:
-                samples.append(gain)
-        if len(samples) < self.min_samples_gain:
-            return None
-        return sorted(samples)[len(samples) // 2]
-
-    def _estimate_drift(self):
-        samples = []
-        for r in self._learning_rows():
-            # Exclude post-heating residual heat and windows with actual ON time.
-            if (
-                r["observed_on_seconds"] > 1
-                or r.get("off_seconds", 0) < self.window_seconds
-            ):
-                continue
-            delta = r["T_end"] - r["T_start"]
-            if abs(delta) <= 0.5:
-                samples.append(delta * self.window_seconds / r["duration_s"])
-        if len(samples) < self.min_samples_drift:
-            return None
-        return sorted(samples)[len(samples) // 2]
-
     def _finalize_previous(self, T_now):
         now = time.time()
         self._account_valve(now)
-        if not self._pending:
-            return
         if (
-            self.predictive_enabled
-            and now - self._pending["ts_start"] < self.window_seconds - 60
+            not self._pending
+            or now - self._pending["ts_start"] < self.window_seconds - 60
         ):
             return
         rec = dict(self._pending)
@@ -1054,52 +878,18 @@ class Room(Component):
             and rec["unknown_valve_seconds"] == 0
             and abs(rec["T_end"] - rec["T_start"]) <= 1.0
         )
-        requested = rec["requested_eff_seconds"]
-        self._allocation_limited = (
-            requested >= self.eff_min and rec["eff_seconds"] < 0.7 * requested
-        )
         self._append_history(rec)
-        if not rec["learning_eligible"]:
-            return
-        if self.predictive_enabled:
-            return  # the lag model learns separately from chronological holdout
-        g, d = self._estimate_gain(), self._estimate_drift()
-        if g is not None:
-            self.model["gain_c_per_min"] = max(
-                self.gain_floor,
-                min(
-                    self.gain_ceil,
-                    (1 - self.learn_blend) * self.model["gain_c_per_min"]
-                    + self.learn_blend * g,
-                ),
-            )
-        if d is not None:
-            self.model["drift_c_per_win"] = max(
-                -0.5,
-                min(
-                    0.5,
-                    (1 - self.learn_blend) * self.model["drift_c_per_win"]
-                    + self.learn_blend * d,
-                ),
-            )
-        self._save_model()
 
     def _safe_off(self, reason):
         self._prediction = None
         now = time.time()
         self._account_valve(now)
-        if self._thermal is not None:
-            self._thermal.window_valid = False
-            if now - self._thermal_last_save >= self.window_seconds:
-                self._save_model()
-                self._thermal_last_save = now
+        self._thermal.window_valid = False
+        if now - self._thermal_last_save >= self.window_seconds:
+            self._save_model()
+            self._thermal_last_save = now
         self._pending = None
-        self.I = 0.0
-        self._hold_active = False
-        self._allocation_limited = False
-        self._last_ts = None
-        self._samples.clear()
-        self._send_request(0, 0, False, force_off=True)
+        self._send_request(0, 0, force_off=True)
         if reason != self._last_reason:
             self.log(f"[FBH-KI V5] {self.valve_switch}: {reason}")
             self._last_reason = reason
@@ -1109,7 +899,6 @@ class Room(Component):
         if self._retry_handle:
             self.cancel_timer(self._retry_handle)
             self._retry_handle = None
-        self._apply_tuning()
         self._refresh_valve()
         now = time.time()
         mode = str(self.get_state(self.climate_entity)).lower()
@@ -1142,109 +931,7 @@ class Room(Component):
         self._sensor_ok(T, SP, now)
         self._last_reason = None
         self._finalize_previous(T)
-        if self.predictive_enabled:
-            self._predictive_tick(T, SP, Tout, Tflow, now)
-            return
-        # Real elapsed time prevents retry/setpoint callbacks accelerating PI.
-        dt_win = (
-            min(2.0, max(0.0, (now - self._last_ts) / self.window_seconds))
-            if self._last_ts is not None
-            else 0.0
-        )
-        self._last_ts = now
-        if not self._samples or now - self._samples[-1][0] >= 60:
-            self._samples.append((now, T))
-        while self._samples and self._samples[0][0] < now - 3600:
-            self._samples.popleft()
-        trend_h = 0.0
-        if self._samples and now - self._samples[0][0] >= 300:
-            trend_h = (T - self._samples[0][1]) / (now - self._samples[0][0]) * 3600
-        off_seconds = (
-            max(0, now - self._last_off_ts) if self._valve_state == "off" else 0
-        )
-        self.open_delay = self._read_open_delay()
-        od_eff = int(round(self.open_delay * self.open_delay_factor))
-        eff_max = max(0, self.window_seconds - od_eff)
-        if self.eff_max > 0:
-            eff_max = min(eff_max, self.eff_max)
-        gain = max(self.gain_floor, min(self.gain_ceil, self.model["gain_c_per_min"]))
-        drift = max(-0.5, min(0.5, self.model["drift_c_per_win"]))
-        err = SP - T
-        if self._last_SP is not None and abs(SP - self._last_SP) >= 0.2:
-            self.I *= 0.2
-        self._last_SP = SP
-        if err >= self.hold_err_on:
-            self._hold_active = True
-        elif err <= self.hold_err_off:
-            self._hold_active = False
-        self.I *= (1 - self.i_leak) ** dt_win
-        if not (err > 0 and self._allocation_limited):
-            self.I += err * dt_win
-        self.I = max(0, min(self.i_limit, self.I))
-        u_pi = max(0, self.kp * err + self.ki * self.I)
-        horizon = max(1, self.horizon_windows)
-        u_req = max(
-            0,
-            (SP - 0.05 - T - drift * horizon) / (gain * self.window_minutes * horizon),
-        )
-        u_req = min(self.max_duty, u_req)
-        ff = 0.0
-        if Tout is not None:
-            ff += self.ff_outdoor * max(0, self.tout_ref - Tout)
-        if Tflow is not None:
-            ff += self.ff_flow * max(0, self.tflow_ref - Tflow)
-        blend = max(0, min(1, self.forecast_blend))
-        u = (1 - blend) * u_pi + blend * u_req + min(0.25, ff)
-        if self._hold_active:
-            u = self.max_duty
-        predicted = T + max(0, trend_h) * self.thermal_lead_minutes / 60
-        # Heat-only control: no residual forecast/feedforward above setpoint.
-        brake = T >= SP or (
-            predicted >= SP and trend_h >= self.trend_stop_h and err < self.hold_err_on
-        )
-        if brake:
-            u = 0.0
-            self._hold_active = False
-            self.I *= 0.5**dt_win
-        elif T >= SP - self.overshoot_stop:
-            u *= 0.4
-        u = max(0, min(self.max_duty, u))
-        if u >= self.max_duty and err > 0:
-            self.I *= 0.8**dt_win
-        eff = min(eff_max, int(round(u * self.window_seconds)))
-        # Never round small demand UP; the manager collects it into long pulses.
-        force_off = T >= SP + self.band
-        if not self._send_request(
-            eff, max(0, err), self._hold_active, force_off=force_off
-        ):
-            self._schedule_retry()
-        self._pending = dict(
-            schema_version=2,
-            learning_eligible=not force_off,
-            ts_start=now,
-            SP=SP,
-            T_start=T,
-            Tout=Tout,
-            Tflow=Tflow,
-            err=err,
-            trend_h=trend_h,
-            off_seconds=off_seconds,
-            requested_eff_seconds=eff,
-            meter_start=(self._meter_on, self._meter_eff, self._meter_unknown),
-            u=u,
-            gain_c_per_min=gain,
-            drift_c_per_win=drift,
-            open_delay=self.open_delay,
-            open_delay_eff=od_eff,
-            window_s=self.window_seconds,
-            horizon=horizon,
-            hold_active_before=self._hold_active,
-        )
-        self.log(
-            f"[FBH-KI V5] {self.valve_switch} T={T:.2f} SP={SP:.2f} err={err:+.2f} "
-            f"trend={trend_h:+.2f}/h request={eff}s HOLD={self._hold_active} allocation_limited={self._allocation_limited}",
-            level="DEBUG",
-        )
+        self._predictive_tick(T, SP, Tout, Tflow, now)
 
     # ---------- sensor supervision / fallback / notifications ----------
     def _fmt(self, ts):
@@ -1336,12 +1023,6 @@ class Room(Component):
         age = now - updated
         self._sensor_age = age
         th = self._thermal
-        if th is None:
-            return (
-                "stale"
-                if self.sensor_max_age > 0 and age > self.sensor_max_age
-                else None
-            )
         self._account_valve(now)
         hard = self.sensor_hard_max_age > 0 and age > self.sensor_hard_max_age
         if self._sensor_seen != (updated, T):
@@ -1530,7 +1211,7 @@ class Room(Component):
         fb = self._fb
         if fb is None:
             duty = source = None
-            if self.fallback_enabled and th is not None:
+            if self.fallback_enabled:
                 duty, source = self._fallback_duty(SP, Tout, Tflow)
             if duty is None:
                 self._safe_off(reason)
@@ -1563,7 +1244,6 @@ class Room(Component):
         fb["t"], fb["eff"] = now, self._meter_eff
         th.window_valid = False
         self._pending = None
-        self._last_ts = None
         self._thermal_outdoor, self._thermal_flow = Tout, Tflow
         if th.shadow is not None:
             self._thermal_room = th.shadow
@@ -1589,7 +1269,7 @@ class Room(Component):
                 level="ERROR",
             )
             eff = 0
-        if not self._send_request(eff, 0.0, False):
+        if not self._send_request(eff, 0.0):
             self._schedule_retry()
         if reason != self._last_reason:
             self.log(f"[FBH-KI V5] {self.valve_switch}: {reason}")
@@ -1614,9 +1294,6 @@ class Room(Component):
         )
         thermal.observe(T, now, valid=self._valve_state in ("on", "off") and fresh)
         self._thermal_room, self._thermal_outdoor, self._thermal_flow = T, Tout, Tflow
-        self._last_SP, self._last_ts = SP, now
-        self._hold_active = False  # a temperature deficit must not bypass foresight
-        self.I = 0.0
         try:
             manager = self.get_app(self.manager_app)
             if manager is None:
@@ -1654,7 +1331,6 @@ class Room(Component):
             if not self._send_request(
                 eff,
                 deficit,
-                False,
                 force_off=force_off,
                 extend=eff == 2 and status["active"] and status["can_extend"],
             ):
@@ -1711,16 +1387,14 @@ class Room(Component):
             # Do not leave queued model decisions alive after a planning error.
             self._prediction = None
             self._last_reason = "planning_error"
-            self._send_request(0, 0, False)
+            self._send_request(0, 0)
             self.log(
                 f"[FBH-MPC] planning failed for {self.valve_switch}: {exc}",
                 level="ERROR",
             )
             self._schedule_retry()
 
-    def _send_request(
-        self, eff_seconds, priority, hold_active, force_off=False, extend=False
-    ):
+    def _send_request(self, eff_seconds, priority, force_off=False, extend=False):
         try:
             self.last_request = (int(eff_seconds), bool(force_off), bool(extend))
             mgr = self.get_app(self.manager_app)
@@ -1732,9 +1406,9 @@ class Room(Component):
                 self.valve_switch,
                 int(eff_seconds),
                 float(priority),
-                hold_active=bool(hold_active),
                 force_off=force_off,
-                accumulate=not self.predictive_enabled,
+                # One concrete pulse per plan, never accumulated energy debt.
+                accumulate=False,
                 **extra,
             )
             return True

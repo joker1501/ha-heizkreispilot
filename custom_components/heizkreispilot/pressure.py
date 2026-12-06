@@ -14,8 +14,8 @@ Regeln (Konzept vom 03.12.2026):
 - dry_run: true (Phase 1) rechnet und protokolliert nur, schreibt nie an die Pumpe.
 - Schaltet die Pumpe nie auf Stopp und ändert nie die Betriebsart.
 
-Läuft in einem eigenen Thread (apps.yaml pin_thread), weil Bluetooth-Aktionen bis
-zu ~85 s dauern können; die Raumregelung (Thread 0) wird nie blockiert.
+Läuft mit einer eigenen Warteschlange je Pumpe, weil Bluetooth-Aktionen bis
+zu ~85 s dauern können; die Raumregelung wird dadurch nie blockiert.
 """
 
 import json
@@ -67,7 +67,7 @@ class PressurePump(Component):
         self.control_entity = a["control_entity"]
         self.enable_entity = a.get("enable_entity")  # optional input_boolean
         self.measure = a.get("measure_entities", {})
-        self.log_file = a.get("log_file", "/conf/apps/fbh_pumpe_log.jsonl")
+        self.log_file = a["log_file"]
         self.log_max_bytes = int(a.get("log_max_bytes", 30_000_000))
         self.notify_enabled = bool(a.get("notify_enabled", True))
         self.unreachable_alarm = int(a.get("unreachable_alarm_seconds", 1800))

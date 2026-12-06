@@ -54,7 +54,7 @@ class Manager(Component):
         ).replace(".", "/", 1)
         self.service_entity_key = self.args.get("service_entity_key", "entity_id")
         self.service_time_key = self.args.get("service_time_key", "on_time")
-        self.delay_file = self.args.get("delay_file", "/conf/apps/fbh_open_delay.json")
+        self.delay_file = self.args["delay_file"]
         self.open_delay_default = int(self.args.get("open_delay_default", 180))
         self.open_delay_factor = max(
             0.0, min(1.0, float(self.args.get("open_delay_factor", 0.60)))
@@ -78,9 +78,7 @@ class Manager(Component):
         self.notify_service = self.args.get("notify_service")
         self.notify_repeat = int(float(self.args.get("notify_repeat_hours", 6)) * 3600)
         self.stuck_alarm = int(self.args.get("stuck_on_alarm_seconds", 300))
-        self.state_file = str(
-            self.args.get("state_file", "/conf/apps/fbh_manager_state.json")
-        )
+        self.state_file = str(self.args["state_file"])
         self.max_continuous_on = int(self.args.get("max_continuous_on_seconds", 10800))
         self._on_fail = {}
         self._init_at = time.time()
@@ -441,7 +439,7 @@ class Manager(Component):
             self.active[c].pop(valve, None)
 
     def _refresh_valve(self, valve, now):
-        """Resync with AppDaemon's state cache. Callbacks alone can miss a
+        """Resync with the state snapshot. Callbacks alone can miss a
         transition (e.g. across an HA/CCU reconnect); an OFF valve that is not
         switched would then stay blocked as 'unknown' until its next change."""
         raw = self.get_state(valve, attribute="all")
