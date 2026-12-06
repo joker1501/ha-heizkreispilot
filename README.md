@@ -6,6 +6,8 @@ HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege
 
 ## Installation
 
+In HACS unter **Benutzerdefinierte Repositories** dieses [GitHub-Repository](https://github.com/joker1501/ha-heizkreispilot) als **Integration** hinzufügen und HeizkreisPilot herunterladen. Nach einem Neustart von Home Assistant mit Schritt 2 fortfahren. Für die manuelle Installation bei Schritt 1 beginnen.
+
 1. Kopiere den Ordner `custom_components/heizkreispilot` aus dem Paket in den gleichnamigen Unterordner deines Home-Assistant-Konfigurationsordners. Neben `configuration.yaml` liegt dann `custom_components/heizkreispilot/manifest.json`.
 2. Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → HeizkreisPilot**.
 3. Vergib einen Namen. Wenn du bereits ein Heizungsprofil als JSON-Datei hast, kannst du es in diesem Dialog laden.

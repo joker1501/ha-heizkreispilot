@@ -3,7 +3,9 @@
   "name": "HeizkreisPilot",
   "version": "0.1.0",
   "config_flow": true,
-  "codeowners": [],
+  "codeowners": [
+    "@joker1501"
+  ],
   "dependencies": [
     "climate",
     "switch",
@@ -13,5 +15,7 @@
   ],
   "integration_type": "service",
   "iot_class": "local_push",
-  "requirements": []
+  "requirements": [],
+  "documentation": "https://github.com/joker1501/ha-heizkreispilot",
+  "issue_tracker": "https://github.com/joker1501/ha-heizkreispilot/issues"
 }
