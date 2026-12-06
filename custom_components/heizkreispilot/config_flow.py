@@ -131,12 +131,135 @@ class Options(config_entries.OptionsFlow):
         )
 
     async def async_step_init(self, user_input=None):
-        options = ["operation"]
+        options = ["comfort_menu", "operation"]
         if not self.active:
             options += ["environment", "circuit"]
             if self.profile["circuits"]:
                 options += ["room", "pump_type", "edit", "remove"]
         return self.async_show_menu(step_id="init", menu_options=options)
+
+    async def async_step_comfort_menu(self, user_input=None):
+        options = ["comfort_add"]
+        if not self.active:
+            options.append("comfort_import")
+        if self.profile.get("comfort"):
+            options.extend(["comfort_edit", "comfort_remove"])
+        return self.async_show_menu(step_id="comfort_menu", menu_options=options)
+
+    async def async_step_comfort_import(self, user_input=None):
+        error = None
+        if user_input is not None:
+            try:
+
+                def read():
+                    with process_uploaded_file(self.hass, user_input["file"]) as path:
+                        if path.stat().st_size > 1_000_000:
+                            raise ValueError("invalid_profile")
+                        return json.loads(path.read_text(encoding="utf-8-sig"))
+
+                additions = await self.hass.async_add_executor_job(read)
+                data = deepcopy(dict(self.profile))
+                if not isinstance(additions, dict) or not additions:
+                    raise ValueError("invalid_profile")
+                profiles = data.setdefault("comfort", {})
+                for key, rule in additions.items():
+                    if key in profiles and profiles[key] != rule:
+                        raise ValueError("duplicate_entity")
+                    profiles[key] = rule
+                validate(data)
+                for rule in additions.values():
+                    state = self.hass.states.get(rule["target"])
+                    if not state or "heat" not in state.attributes.get(
+                        "hvac_modes", []
+                    ):
+                        raise ValueError("heat_target")
+                return self.save(data, self.active)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                error = (
+                    str(exc)
+                    if str(exc) in ("heat_target", "duplicate_entity")
+                    else "invalid_profile"
+                )
+        return form(
+            self,
+            "comfort_import",
+            [("file", sel.FileSelector(sel.FileSelectorConfig(accept=".json")), True)],
+            error=error,
+        )
+
+    async def async_step_comfort_add(self, user_input=None):
+        self.key = None
+        return await self.async_step_comfort()
+
+    def comfort_picker(self, step):
+        rules = sorted(
+            self.profile["comfort"].items(), key=lambda pair: pair[1]["name"].casefold()
+        )
+        options = [
+            {"value": key, "label": rule["name"] + " · " + rule["target"]}
+            for key, rule in rules
+        ]
+        return form(self, step, [("item", choice(options), True)])
+
+    async def async_step_comfort_edit(self, user_input=None):
+        if user_input is None:
+            return self.comfort_picker("comfort_edit")
+        self.key = user_input["item"]
+        return await self.async_step_comfort()
+
+    async def async_step_comfort_remove(self, user_input=None):
+        if user_input is None:
+            return self.comfort_picker("comfort_remove")
+        self.key = user_input["item"]
+        return await self.async_step_comfort_confirm()
+
+    async def async_step_comfort_confirm(self, user_input=None):
+        if user_input and user_input.get("confirm"):
+            data = deepcopy(dict(self.profile))
+            del data["comfort"][self.key]
+            return self.save(data, self.active)
+        return form(
+            self,
+            "comfort_confirm",
+            [("confirm", bool, True)],
+            details=self.profile["comfort"][self.key]["name"],
+        )
+
+    async def async_step_comfort(self, user_input=None):
+        item = self.profile.get("comfort", {}).get(self.key, {})
+        defaults = {"home": 21, "away": 19, "delay": 30, **item}
+        error = None
+        if user_input is not None:
+            data = deepcopy(dict(self.profile))
+            rule = dict(user_input)
+            if not rule.get("people"):
+                rule.pop("away", None)
+                rule.pop("delay", None)
+            state = self.hass.states.get(rule["target"])
+            if state is None or "heat" not in state.attributes.get("hvac_modes", []):
+                error = "heat_target"
+            else:
+                data.setdefault("comfort", {})[self.key or uuid4().hex] = rule
+                try:
+                    return self.save(data, self.active)
+                except ValueError as exc:
+                    error = str(exc)
+        fields = [
+            ("name", str, True),
+            ("target", entity("climate"), True),
+            ("home", number(5, 35, 0.1), True),
+            ("reference", entity("climate"), False),
+            (
+                "people",
+                sel.EntitySelector(
+                    sel.EntitySelectorConfig(domain="person", multiple=True)
+                ),
+                False,
+            ),
+            ("away", number(5, 35, 0.1), False),
+            ("delay", number(0, 1440), False),
+        ]
+        return form(self, "comfort", fields, user_input or defaults, error)
 
     async def async_step_operation(self, user_input=None):
         error = detail = None
@@ -144,7 +267,9 @@ class Options(config_entries.OptionsFlow):
             active = user_input["active"]
             if not active:
                 return self.save(self.profile)
-            if not user_input.get("handover") or not self.profile["rooms"]:
+            if not user_input.get("handover") or not (
+                self.profile["rooms"] or self.profile.get("comfort")
+            ):
                 error = "handover_required"
             else:
                 missing = sorted(

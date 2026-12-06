@@ -96,6 +96,61 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
             attributes={"unit_of_measurement": unit},
         )
 
+    async def test_home_fixed_away_and_tracker_loss(self):
+        manager = self.rt.comfort
+        rule = {
+            "name": "Office",
+            "target": "climate.trv",
+            "home": 21,
+            "away": 18,
+            "people": ["person.a", "person.b"],
+            "delay": 2,
+        }
+        self.state("climate.trv", "heat")
+        self.states["climate.trv"].attributes.update(
+            temperature=20, target_temp_step=0.5
+        )
+        self.state("person.a", "home")
+        self.rt.active = False
+        self.assertEqual((await manager.apply("r", rule))["phase"], "home")
+        self.assertEqual(self.calls, [])
+        self.rt.active = True
+        await manager.apply("r", rule)
+        await manager.apply("r", rule)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][2]["temperature"], 21)
+        self.state("person.a", "not_home")
+        self.assertEqual((await manager.apply("r", rule))["phase"], "unknown")
+        self.state("person.b", "work")
+        self.assertEqual((await manager.apply("r", rule))["phase"], "waiting")
+        manager.since["r"] -= 121
+        self.assertEqual((await manager.apply("r", rule))["phase"], "away")
+        self.assertEqual(self.calls[-1][2]["temperature"], 18)
+        self.state("climate.trv", "off")
+        self.assertEqual(
+            (await manager.apply("r", {**rule, "people": []}))["output"], "paused"
+        )
+        self.assertEqual(len(self.calls), 2)
+
+    async def test_existing_schedule_or_boost_keeps_ownership(self):
+        manager = self.rt.comfort
+        self.state("climate.old", "heat")
+        self.states["climate.old"].attributes.update(temperature=26)
+        rule = {"target": "climate.old", "reference": "climate.old", "home": 22}
+        result = await manager.apply("r", rule)
+        self.assertEqual(result["target_celsius"], 26)
+        self.assertEqual(self.calls, [])
+        self.state("climate.new", "heat")
+        self.states["climate.new"].attributes.update(temperature=22)
+        await manager.apply("r", {**rule, "target": "climate.new"})
+        self.assertEqual(
+            self.calls[-1][2], {"entity_id": "climate.new", "temperature": 26}
+        )
+        self.state("climate.old", "unavailable")
+        result = await manager.apply("r", {**rule, "target": "climate.new"})
+        self.assertEqual(result["phase"], "source_paused")
+        self.assertEqual(len(self.calls), 1)
+
     async def test_stale_pending_plan_cannot_start_after_off(self):
         self.rt.controls["a"] = ("off", 22)
         with self.assertRaises(ValueError):

@@ -18,6 +18,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .layout import DOMAIN, input_ids, valves_for
 from .plant import Plant
+from .comfort import ComfortProfiles
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -106,6 +107,7 @@ class Runtime:
         self.running = False
         self.lanes = [Lane(self, None)] + [Lane(self, k) for k in self.profile["pumps"]]
         self.unsubs = []
+        self.comfort = ComfortProfiles(self)
 
     def signal(self, key):
         return f"{DOMAIN}_{self.entry.entry_id}_{key}"
@@ -170,6 +172,7 @@ class Runtime:
         for lane in self.lanes:
             await lane.run(initial=True)
         self.running = True
+        self.comfort.start()
         self.wake(True)
 
     @callback
@@ -266,6 +269,7 @@ class Runtime:
         if self.stopping:
             return
         self.stopping = True
+        await self.comfort.stop()
         for unsub in self.unsubs:
             unsub()
         self.unsubs.clear()

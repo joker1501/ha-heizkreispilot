@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.1.0, erste Testversion.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.2.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -14,6 +14,18 @@ In HACS unter **Benutzerdefinierte Repositories** dieses [GitHub-Repository](htt
 4. Öffne **Konfigurieren → Heizkreis hinzufügen**. Gib dem Verteiler einen Namen und stelle ein, wie viele Ventile dort gleichzeitig eingeschaltet sein dürfen.
 5. Lege unter **Raum hinzufügen** für jeden Raum den Heizkreis, Temperatursensor und Ventilschalter fest. Ein neues Raumthermostat startet ausgeschaltet mit 20 °C als einstellbarem Sollwert. Alternativ wählst du einen bestehenden Thermostat als Sollwertquelle. Dessen ursprüngliche ID und Zeitpläne bleiben verwendbar. Die Sollwertquelle darf denselben Aktor nicht zusätzlich schalten.
 6. Ergänze bei Bedarf Außen- und Vorlauftemperatursensor und richte die Pumpen ein. Temperaturquellen benötigen eine gültige Temperatureinheit. HA rechnet sie intern in Celsius um.
+
+## Raumtemperaturen und Anwesenheit
+
+Unter **Konfigurieren → Raumtemperaturen & Anwesenheit** kannst du Profile anlegen und nach Raum und Zielthermostat auswählen. Pro Thermostat gibt es ein Profil. Im Bad kannst du Fußboden und Heizkörper unterschiedliche Temperaturen geben. Bereits eingerichtete Raumthermostate und ihre Bereichszuordnungen bleiben bei einem Update erhalten.
+
+Wähle einen HeizkreisPilot-Raumthermostat oder einen vorhandenen Heizkörperthermostat und die Temperatur in °C. Ein leeres Personenfeld ergibt eine konstante Temperatur. Wählst du Personen, gilt der Zuhause-Wert, sobald eine davon zuhause ist. Erst wenn alle zuverlässig abwesend sind und die Wartezeit abgelaufen ist, gilt der Abwesenheitswert. Ein Ausfall aller verlässlichen Anwesenheitssignale verhindert das Absenken. Nach einem Neustart beginnt die Wartezeit neu. Personen ohne Tracker und Gäste benötigen eine passende Auswahl bzw. ein konstantes Profil.
+
+Unter **Vorhandener HA-Zeitplan** kannst du den Thermostat einer bestehenden Automation als Sollwertquelle auswählen. Bei identischer Quelle und Ziel zeigt HeizkreisPilot den laufenden Sollwert an. Bei verschiedenen Thermostaten übernimmt das Profil im aktiven Betrieb den Sollwert vom alten auf den neuen Thermostat, wenn beide einen Heizbetrieb melden. Damit können Zeitpläne, Szenen, manuelle Vorgaben und Boost-Timer weiterhin in der bestehenden Automation gepflegt werden. Eine reine Istwert-Verbindung vom Raumfühler zum Heizkörper bleibt sinnvoll.
+
+Über **Profile importieren** lassen sich im Beobachtungsmodus mehrere Raumprofile zum vorhandenen Eintrag hinzufügen. Bereits gespeicherte abweichende Profile werden beim Import gemeldet.
+
+Jedes Profil zeigt den berechneten Sollwert als Sensor sowie die Phase in seinen Attributen. Im Beobachtungsmodus werden ausschließlich Vorschläge berechnet. Aktive Profile setzen den Sollwert am Thermostat in den Betriebsarten Heizen oder Automatik und respektieren Aus. Der Thermostat regelt sein eigenes Ventil weiter. Externe Raumfühler-Kopplungen kannst du weiterverwenden. Vor Aktivierung sollten konkurrierende Zeitpläne für denselben Sollwert abgestimmt sein. Manuelle Sollwertänderungen am Thermostat werden im aktiven Profil wieder angeglichen. Der Heizkörper fordert keine Pumpe an.
 
 ## Ventile und Pumpen
 

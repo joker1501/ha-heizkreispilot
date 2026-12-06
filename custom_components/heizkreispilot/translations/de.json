@@ -29,7 +29,8 @@
           "room": "Raum hinzufügen",
           "pump_type": "Pumpe hinzufügen",
           "edit": "Eintrag bearbeiten",
-          "remove": "Eintrag entfernen"
+          "remove": "Eintrag entfernen",
+          "comfort_menu": "Raumtemperaturen & Anwesenheit"
         }
       },
       "operation": {
@@ -116,6 +117,54 @@
           "item": "Eintrag",
           "confirm": "Eintrag entfernen"
         }
+      },
+      "comfort_menu": {
+        "title": "Raumtemperaturen & Anwesenheit",
+        "menu_options": {
+          "comfort_add": "Profil anlegen",
+          "comfort_edit": "Raumprofil bearbeiten",
+          "comfort_remove": "Profil entfernen",
+          "comfort_import": "Profile importieren"
+        }
+      },
+      "comfort_edit": {
+        "title": "Raumtemperaturen & Anwesenheit",
+        "data": {
+          "item": "Raum und Thermostat"
+        }
+      },
+      "comfort_remove": {
+        "title": "Raumtemperaturen & Anwesenheit",
+        "data": {
+          "item": "Raum und Thermostat"
+        }
+      },
+      "comfort_confirm": {
+        "title": "Raumtemperaturen & Anwesenheit",
+        "description": "Profil {detail} entfernen?",
+        "data": {
+          "confirm": "Entfernen bestätigen"
+        }
+      },
+      "comfort": {
+        "title": "Raumtemperaturen & Anwesenheit",
+        "description": "Für gleichbleibende Temperatur das Personenfeld leer lassen. Bei mehreren Personen genügt eine anwesende Person. Für zwei Heizsysteme im selben Raum je ein Profil anlegen. Für bestehende Zeitpläne den bisherigen Thermostat als Sollwertquelle wählen und Personen leer lassen. Sind Quelle und Ziel identisch, zeigt das Profil den Sollwert nur an.",
+        "data": {
+          "name": "Profilname",
+          "target": "Zu regelnder Thermostat",
+          "home": "Zuhause oder konstant (°C)",
+          "people": "Personen (optional)",
+          "away": "Abwesend (°C)",
+          "delay": "Absenken nach Abwesenheit (Minuten)",
+          "reference": "Vorhandener HA-Zeitplan · Sollwertquelle (optional)"
+        }
+      },
+      "comfort_import": {
+        "title": "Profile importieren",
+        "description": "Fügt Profile im Beobachtungsmodus hinzu. Vorhandene Zuordnungen bleiben erhalten.",
+        "data": {
+          "file": "Profildatei (.json)"
+        }
       }
     },
     "error": {
@@ -131,7 +180,9 @@
       "recursive_source": "Ein eigener FBH-Thermostat kann keine externe Sollwertquelle sein.",
       "handover_required": "Lege mindestens einen Raum an und bestätige die Übergabe.",
       "bindings_missing": "Zuordnungen oder Aktionsdienst prüfen. {detail}",
-      "in_use": "Der Eintrag wird noch verwendet."
+      "in_use": "Der Eintrag wird noch verwendet.",
+      "heat_target": "Wähle einen verfügbaren Thermostat mit Heizfunktion.",
+      "conflicting_profile": "Die Quelle darf kein anderes Profilziel sein. Personen und externe Quelle bitte getrennt verwenden."
     }
   },
   "entity": {
@@ -151,6 +202,9 @@
       },
       "pump_status": {
         "name": "Pumpensollwert"
+      },
+      "comfort_target": {
+        "name": "Profilsollwert"
       }
     }
   }

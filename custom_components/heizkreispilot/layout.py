@@ -41,7 +41,8 @@ def validate(data):
         "invalid_profile",
     )
     require(
-        set(data) <= {"version", "circuits", "rooms", "pumps", "outdoor", "flow"},
+        set(data)
+        <= {"version", "circuits", "rooms", "pumps", "outdoor", "flow", "comfort"},
         "invalid_profile",
     )
     for group in ("circuits", "rooms", "pumps"):
@@ -184,6 +185,41 @@ def validate(data):
                 require(
                     isinstance(p.get(f), str) and CLOCK.fullmatch(p[f]), "invalid_time"
                 )
+    profiles = data.get("comfort", {})
+    require(isinstance(profiles, dict), "invalid_profile")
+    for key, rule in profiles.items():
+        require(
+            isinstance(key, str) and ID.fullmatch(key) and isinstance(rule, dict),
+            "invalid_profile",
+        )
+        require(
+            set(rule)
+            <= {"name", "target", "home", "away", "people", "delay", "reference"},
+            "invalid_profile",
+        )
+        require(
+            isinstance(rule.get("name"), str) and 0 < len(rule["name"].strip()) <= 100,
+            "invalid_name",
+        )
+        claim(entity(rule.get("target"), "climate"))
+        if rule.get("reference"):
+            entity(rule["reference"], "climate")
+            require(not rule.get("people"), "conflicting_profile")
+        number(rule.get("home"), 5, 35)
+        people = rule.get("people", [])
+        require(isinstance(people, list), "invalid_profile")
+        for person in people:
+            entity(person, "person")
+        if people:
+            number(rule.get("away"), 5, 35)
+            number(rule.get("delay", 30), 0, 1440)
+    targets = {rule["target"] for rule in profiles.values()}
+    for rule in profiles.values():
+        reference = rule.get("reference")
+        require(
+            reference == rule["target"] or reference not in targets,
+            "conflicting_profile",
+        )
     return data
 
 

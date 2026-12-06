@@ -29,7 +29,8 @@
           "room": "Add room",
           "pump_type": "Add pump",
           "edit": "Edit item",
-          "remove": "Remove item"
+          "remove": "Remove item",
+          "comfort_menu": "Room temperatures & presence"
         }
       },
       "operation": {
@@ -116,6 +117,54 @@
           "item": "Item",
           "confirm": "Remove item"
         }
+      },
+      "comfort_menu": {
+        "title": "Room temperatures & presence",
+        "menu_options": {
+          "comfort_add": "Add profile",
+          "comfort_edit": "Edit room profile",
+          "comfort_remove": "Remove profile",
+          "comfort_import": "Import profiles"
+        }
+      },
+      "comfort_edit": {
+        "title": "Room temperatures & presence",
+        "data": {
+          "item": "Room and thermostat"
+        }
+      },
+      "comfort_remove": {
+        "title": "Room temperatures & presence",
+        "data": {
+          "item": "Room and thermostat"
+        }
+      },
+      "comfort_confirm": {
+        "title": "Room temperatures & presence",
+        "description": "Remove profile {detail}?",
+        "data": {
+          "confirm": "Confirm removal"
+        }
+      },
+      "comfort": {
+        "title": "Room temperatures & presence",
+        "description": "Leave people empty for a fixed temperature. Any selected person at home selects the home target. Create one profile per thermostat in a mixed room. For existing schedules select the old thermostat as source and leave people empty. Identical source and target enables monitoring only.",
+        "data": {
+          "name": "Profile name",
+          "target": "Thermostat to control",
+          "home": "Home or fixed (°C)",
+          "people": "People (optional)",
+          "away": "Away (°C)",
+          "delay": "Continuous absence before setback (minutes)",
+          "reference": "Existing HA schedule · target source (optional)"
+        }
+      },
+      "comfort_import": {
+        "title": "Import profiles",
+        "description": "Adds profiles in observation mode and preserves existing assignments.",
+        "data": {
+          "file": "Profile file (.json)"
+        }
       }
     },
     "error": {
@@ -131,7 +180,9 @@
       "recursive_source": "An internal FBH thermostat cannot be an external source.",
       "handover_required": "Set up at least one room and confirm handover.",
       "bindings_missing": "Check missing bindings or service. {detail}",
-      "in_use": "The item is still in use."
+      "in_use": "The item is still in use.",
+      "heat_target": "Choose an available thermostat that supports heating.",
+      "conflicting_profile": "A source cannot be another profile target. Use either people or an external source."
     }
   },
   "entity": {
@@ -151,6 +202,9 @@
       },
       "pump_status": {
         "name": "Pump target"
+      },
+      "comfort_target": {
+        "name": "Profile target"
       }
     }
   }

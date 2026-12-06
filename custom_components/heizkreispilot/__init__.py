@@ -24,6 +24,7 @@ def _prune_removed(hass, entry, profile):
     """Drop only this entry's entities and devices removed in the installation editor."""
     devices = {f"{entry.entry_id}_room_{key}" for key in profile["rooms"]}
     devices.update(f"{entry.entry_id}_pump_{key}" for key in profile["pumps"])
+    devices.update(f"{entry.entry_id}_comfort_{key}" for key in profile.get("comfort", {}))
     expected = {key + "_status" for key in devices}
     expected.update(
         f"{entry.entry_id}_room_{key}_climate"

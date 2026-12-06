@@ -11,6 +11,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
     for group, kind in (("rooms", "room"), ("pumps", "pump")):
         for key, item in rt.profile[group].items():
             entities.append(Status(rt, kind + "_" + key, item))
+    for key, rule in rt.profile.get("comfort", {}).items():
+        entities.append(ComfortStatus(rt, "comfort_" + key, rule))
     async_add_entities(entities)
 
 
@@ -63,3 +65,17 @@ class Status(SensorEntity):
     @property
     def extra_state_attributes(self):
         return {"active_control": self.rt.active, **self.rt.reports.get(self.key, {})}
+
+
+class ComfortStatus(Status):
+    """Calculated profile target is available even in observation mode."""
+
+    def __init__(self, rt, key, rule):
+        super().__init__(rt, key, rule)
+        self._attr_translation_key = "comfort_target"
+        self._attr_native_unit_of_measurement = "°C"
+        self._attr_device_class = "temperature"
+
+    @property
+    def native_value(self):
+        return self.rt.reports.get(self.key, {}).get("target_celsius")

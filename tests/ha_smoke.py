@@ -84,6 +84,25 @@ async def run(folder):
             hass.states.get("switch.test_valve").state == "off"
             and not entry.runtime_data.active
         )
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        configure = hass.config_entries.options.async_configure
+        for step in ("comfort_menu", "comfort_add"):
+            flow = await configure(flow["flow_id"], {"next_step_id": step})
+        assert flow["step_id"] == "comfort", flow
+        result = await configure(
+            flow["flow_id"],
+            {
+                "name": "Test comfort",
+                "target": thermostat,
+                "home": 22.5,
+            },
+        )
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+        await entry.runtime_data.comfort.update(None)
+        reports = list(entry.runtime_data.reports.values())
+        assert any(report.get("target_celsius") == 22.5 for report in reports)
+        assert hass.states.get(thermostat).attributes["temperature"] == 21
         assert await hass.config_entries.async_unload(entry.entry_id)
     finally:
         await hass.async_stop()
