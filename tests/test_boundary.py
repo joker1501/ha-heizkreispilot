@@ -209,6 +209,66 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         with patch(path + ".time.time", return_value=2800):
             self.assertEqual(manager.native_target("room", rule)[:2], ("manual", 24))
 
+    async def test_radiator_feedback_and_stale_sensor_fallback(self):
+        manager = self.rt.comfort
+        self.state("sensor.room", "23.5", unit="°C")
+        self.state("climate.trv", "heat")
+        self.states["climate.trv"].attributes.update(
+            current_temperature=23.5,
+            temperature=23,
+            min_temp=5,
+            max_temp=30,
+            target_temp_step=0.5,
+        )
+        rule = {
+            "target": "climate.trv",
+            "home": 23,
+            "radiator": {"sensor": "sensor.room"},
+        }
+        self.rt.active = False
+        report = await manager.apply("r", rule)
+        self.assertLess(report["radiator_command_celsius"], 23)
+        self.assertEqual(self.calls, [])
+        self.rt.active = True
+        report = await manager.apply("r", rule)
+        self.assertEqual(report["target_celsius"], 23)
+        self.assertEqual(
+            self.calls[-1][2], {"entity_id": "climate.trv", "temperature": 22.5}
+        )
+        self.states["climate.trv"].attributes["temperature"] = 22.5
+        self.states["sensor.room"].last_updated -= timedelta(hours=2)
+        report = await manager.apply("r", rule)
+        self.assertEqual(report["radiator_control"], "fallback")
+        self.assertEqual(self.calls[-1][2]["temperature"], 23)
+        self.states["climate.trv"].state = "auto"
+        await manager.apply("r", rule)
+        self.assertEqual(len(self.calls), 2)
+
+    async def test_aqara_refresh_and_selector_fallback(self):
+        manager = self.rt.comfort.radiator
+        settings = {"input": "number.external", "selector": "select.sensor"}
+        self.state("number.external", "unknown", unit="°C")
+        self.state("select.sensor", "internal")
+        self.assertEqual(await manager.sync(settings, 23), "awaiting_external")
+        self.assertEqual([x[:2] for x in self.calls], [("number", "set_value")])
+        self.states["number.external"].state = "23.0"
+        await manager.sync(settings, 23)
+        self.assertEqual(
+            self.calls[-1],
+            (
+                "select",
+                "select_option",
+                {"option": "external", "entity_id": "select.sensor"},
+            ),
+        )
+        self.states["select.sensor"].state = "external"
+        manager.last_sync["number.external"] = (23, float("-inf"))
+        manager.last_attempt.pop("number.external")
+        await manager.sync(settings, 23)
+        self.assertEqual(self.calls[-1][:2], ("number", "set_value"))
+        await manager.sync(settings, None)
+        self.assertEqual(self.calls[-1][2]["option"], "internal")
+
     async def test_stale_pending_plan_cannot_start_after_off(self):
         self.rt.controls["a"] = ("off", 22)
         with self.assertRaises(ValueError):

@@ -125,7 +125,8 @@
           "comfort_edit": "Raumprofil bearbeiten",
           "comfort_remove": "Profil entfernen",
           "comfort_import": "Profile importieren",
-          "comfort_rules_pick": "Geräte, Boost & Fenster bearbeiten"
+          "comfort_rules_pick": "Geräte, Boost & Fenster bearbeiten",
+          "comfort_radiator_pick": "Heizkörperregelung bearbeiten"
         }
       },
       "comfort_edit": {
@@ -196,6 +197,24 @@
           "window_temp": "Temperatur beim Lüften (°C)",
           "window_minutes": "Wartezeit bei offenem Fenster (Minuten)"
         }
+      },
+      "comfort_radiator_pick": {
+        "title": "Heizkörperregelung bearbeiten",
+        "data": {
+          "item": "Raum und Heizkörper"
+        }
+      },
+      "comfort_radiator": {
+        "title": "Heizkörperregelung bearbeiten",
+        "description": "{detail} · Wähle den separaten Raumfühler. Ohne Raumfühler ist die Korrektur aus. Die zwei Aqara-Felder nur gemeinsam auswählen.",
+        "data": {
+          "sensor": "Raumtemperaturfühler",
+          "band": "Toleranz um den Sollwert (°C)",
+          "limit": "Maximale Sollwertkorrektur (°C)",
+          "timeout": "Fühler-Timeout (Minuten)",
+          "input": "Aqara: Eingang für externe Temperatur",
+          "selector": "Aqara: Auswahl intern/extern"
+        }
       }
     },
     "error": {
@@ -213,7 +232,9 @@
       "bindings_missing": "Zuordnungen oder Aktionsdienst prüfen. {detail}",
       "in_use": "Der Eintrag wird noch verwendet.",
       "heat_target": "Wähle einen verfügbaren Thermostat mit Heizfunktion.",
-      "conflicting_profile": "Ein Profil mit externer Sollwertquelle kann keine eigenen Regeln haben. Die Quelle darf kein anderes Profilziel sein."
+      "conflicting_profile": "Ein Profil mit externer Sollwertquelle kann keine eigenen Regeln haben. Die Quelle darf kein anderes Profilziel sein.",
+      "radiator_pair": "Temperatureingang und Sensorwahl müssen zum selben Heizkörpergerät gehören.",
+      "radiator_device": "Wähle einen Heizkörperthermostat für dieses Profil."
     }
   },
   "entity": {
@@ -261,6 +282,9 @@
       },
       "boost_end": {
         "name": "Boost endet"
+      },
+      "radiator_target": {
+        "name": "Korrigierter Heizkörper-Sollwert"
       }
     }
   }

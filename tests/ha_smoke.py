@@ -142,6 +142,50 @@ async def run(folder):
         await entry.runtime_data.comfort.update(None)
         assert hass.states.get(phase).state == "window"
         assert hass.states.get(thermostat).attributes["temperature"] == 21
+        hass.states.async_set(
+            "climate.test_radiator",
+            "heat",
+            {
+                "hvac_modes": ["heat", "off"],
+                "temperature": 19,
+                "current_temperature": 18,
+            },
+        )
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        for step in ("comfort_menu", "comfort_add"):
+            flow = await configure(flow["flow_id"], {"next_step_id": step})
+        result = await configure(
+            flow["flow_id"],
+            {
+                "name": "Test radiator",
+                "target": "climate.test_radiator",
+                "home": 21,
+            },
+        )
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+        flow = await hass.config_entries.options.async_init(entry.entry_id)
+        for step in ("comfort_menu", "comfort_radiator_pick"):
+            flow = await configure(flow["flow_id"], {"next_step_id": step})
+        radiator_key = next(
+            key
+            for key, rule in entry.options["profile"]["comfort"].items()
+            if rule["target"] == "climate.test_radiator"
+        )
+        flow = await configure(flow["flow_id"], {"item": radiator_key})
+        assert flow["step_id"] == "comfort_radiator", flow
+        result = await configure(flow["flow_id"], {"sensor": "sensor.test_room"})
+        assert result["type"] == "create_entry", result
+        await hass.async_block_till_done()
+        await entry.runtime_data.comfort.update(None)
+        configured = er.async_entries_for_config_entry(registry, entry.entry_id)
+        command = next(
+            row.entity_id
+            for row in configured
+            if row.unique_id.endswith("_radiator_target")
+        )
+        assert float(hass.states.get(command).state) > 21
+        assert hass.states.get("climate.test_radiator").attributes["temperature"] == 19
         assert await hass.config_entries.async_unload(entry.entry_id)
     finally:
         await hass.async_stop()

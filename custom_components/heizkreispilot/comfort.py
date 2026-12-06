@@ -16,6 +16,8 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
+from .radiator import Radiator
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -43,8 +45,10 @@ class ComfortProfiles:
         self.rules = runtime.profile.get("comfort", {})
         self.since = {}
         self.last = {}
+        self.last_phase = {}
         self.open_since = {}
         self.boost_end = {}
+        self.radiator = Radiator(runtime)
         self.lock = asyncio.Lock()
 
     def start(self):
@@ -196,12 +200,19 @@ class ComfortProfiles:
         else:
             phase, target, details = self.native_target(key, rule)
             report.update(phase=phase, **details)
-            if target is None:
-                return report
         report["target_celsius"] = target
-        if not self.rt.active:
-            return report
         state = hass.states.get(rule["target"])
+        radiator = rule.get("radiator")
+        if radiator:
+            target, diagnostic = await self.radiator.evaluate(
+                radiator, state, target, report["phase"]
+            )
+            report.update(diagnostic)
+            if diagnostic["radiator_control"] in ("paused", "sensor_switch"):
+                self.last.pop(key, None)
+                return dict(report, output="paused")
+        if target is None or not self.rt.active:
+            return report
         if (
             not state
             or state.state not in ("heat", "auto")
@@ -212,18 +223,42 @@ class ComfortProfiles:
         unit = hass.config.units.temperature_unit
         value = TemperatureConverter.convert(target, UnitOfTemperature.CELSIUS, unit)
         attrs = state.attributes
-        if not attrs.get("min_temp", value) <= value <= attrs.get("max_temp", value):
+        minimum = attrs.get("min_temp", value)
+        maximum = attrs.get("max_temp", value)
+        if radiator:
+            value = max(minimum, min(maximum, value))
+        elif not minimum <= value <= maximum:
             return dict(report, output="outside_device_range")
         step = attrs.get("target_temp_step")
         if isinstance(step, (float, int)) and step > 0:
             base = attrs.get("min_temp", 0)
             value = round(base + round((value - base) / step) * step, 4)
+            if radiator:
+                value = max(minimum, min(maximum, value))
+        if radiator:
+            report["radiator_command_celsius"] = round(
+                TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS), 2
+            )
         actual = attrs.get("temperature")
         if not isinstance(actual, (float, int)) or not math.isfinite(actual):
             return dict(report, output="unavailable")
         if abs(actual - value) > 0.001:
             previous, when = self.last.get(key, (None, 0))
             now = time.monotonic()
+            if radiator:
+                last_phase = self.last_phase.get(key)
+                bypass = (
+                    report["phase"] == "window"
+                    or report["radiator_control"] == "fallback"
+                )
+                if (
+                    previous != value
+                    and last_phase == (report["phase"], report["radiator_control"])
+                    and not bypass
+                    and now - when < 60
+                ):
+                    return dict(report, output="rate_limited")
+                self.last_phase[key] = (report["phase"], report["radiator_control"])
             if previous != value or now - when >= 120:
                 self.last[key] = value, now
                 await hass.services.async_call(

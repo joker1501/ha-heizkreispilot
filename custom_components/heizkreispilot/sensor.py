@@ -19,6 +19,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
         entities.append(ComfortPhase(rt, signal, rule))
         if rule.get("boost"):
             entities.append(BoostEnd(rt, signal, rule))
+        if rule.get("radiator"):
+            entities.append(RadiatorTarget(rt, signal, rule))
     async_add_entities(entities)
 
 
@@ -135,3 +137,16 @@ class BoostEnd(Status):
     def native_value(self):
         value = self.rt.reports.get(self.key, {}).get("boost_ends_at")
         return datetime.fromisoformat(value) if value else None
+
+
+class RadiatorTarget(ComfortStatus):
+    """Report the adjusted thermostat command separately from the room setpoint."""
+
+    def __init__(self, rt, key, rule):
+        super().__init__(rt, key, rule)
+        self._attr_unique_id = f"{rt.entry.entry_id}_{key}_radiator_target"
+        self._attr_translation_key = "radiator_target"
+
+    @property
+    def native_value(self):
+        return self.rt.reports.get(self.key, {}).get("radiator_command_celsius")

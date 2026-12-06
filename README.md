@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.3.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.4.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -42,6 +42,14 @@ Jedes Profil zeigt den berechneten Sollwert als Sensor sowie die Phase in seinen
 Ein offenes Fenster hat Vorrang. Danach folgen Zeitboost, Handsollwert, Abwesenheit, Gerätekomfort und Wochenplan. Während einer kurzen Auslösung oder nach Ablauf des Boosts berechnet die Integration das dann gültige Profil. Zeitboosts gelten bis zum Ende oder bis zum nächsten Integrationsneustart. Die laufende Heizungsanlage benötigt weiterhin pro Thermostat einen zuständigen Sollwertgeber.
 
 Auf der Profil-Geräteseite erscheinen **Profilsollwert**, **Grund für Sollwert** und bei eingerichtetem Boost **Boost endet**. Diese Entitäten lassen sich als native HA-Kacheln zu einem Dashboard hinzufügen. In den Sensorattributen stehen außerdem die verbleibenden Boost-Minuten und die Information, ob der Thermostat den Sollwert bestätigt hat.
+
+### Heizkörper nach Raumtemperatur korrigieren
+
+Unter **Konfigurieren → Raumtemperaturen & Anwesenheit → Heizkörperregelung bearbeiten** wählst du einen Heizkörper und dessen separaten Raumfühler. HeizkreisPilot vergleicht den gemessenen Raumwert mit dem Profilsollwert und berücksichtigt die vom Heizkörper gemeldete Temperatur. Bei zu kaltem Raum kann er dem Gerät einen höheren Sollwert senden. Oberhalb des Zielbands drückt er den Gerätesollwert nach unten. Die Korrektur ist auf standardmäßig ±3 °C und den Wertebereich des Geräts begrenzt. Der Gerätesollwert kann deshalb von der Wunschtemperatur im Raum abweichen. Das Ventil folgt weiterhin der Regelung in seinem Thermostat. Eine direkt schreibbare Ventilposition ist für diese Betriebsart daher nicht erforderlich.
+
+Die Profil-Geräteseite zeigt den Raum-Sollwert und den **korrigierten Heizkörper-Sollwert** als getrennte Entitäten. Die Attribute erfassen den Raumwert, den Thermostatwert und den Grund der Korrektur. Ein ungültiger oder zu alter Raumwert lässt den Regler auf den normalen Profilsollwert zurückfallen. Die Fensterregel verwendet direkt den Lüftungssollwert. Am Heizkörper muss **Heizen** aktiv sein.
+
+Bei Aqara über Zigbee2MQTT kannst du zusätzlich den **Eingang für externe Temperatur** und die **Sensorwahl** desselben Geräts angeben. HeizkreisPilot sendet frische Raumwerte regelmäßig erneut, wählt bei einem Fühlerausfall **Intern** und wechselt erst nach einem passenden Rückmeldewert wieder zu **Extern**. Wenn eine bestehende Automation den Sensor separat überträgt, lässt du die beiden Felder frei oder übergibst diese Aufgabe bei der Aktivierung an HeizkreisPilot. Ein Profil, das denselben Thermostat nur als externe Sollwertquelle beobachtet, benötigt für die Übergabe einen eigenen Sollwert oder eine separate Quelle. Im Beobachtungsmodus sind Gerätekorrektur und Sensorverhalten in den Diagnosen sichtbar.
 
 ## Ventile und Pumpen
 

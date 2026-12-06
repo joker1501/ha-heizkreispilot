@@ -33,6 +33,8 @@ def _prune_removed(hass, entry, profile):
         expected.add(uid + "_phase")
         if rule.get("boost"):
             expected.add(uid + "_boost_end")
+        if rule.get("radiator"):
+            expected.add(uid + "_radiator_target")
     expected.update(
         f"{entry.entry_id}_room_{key}_climate"
         for key, r in profile["rooms"].items()

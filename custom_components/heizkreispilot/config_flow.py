@@ -45,6 +45,27 @@ def choice(options, multi=False):
     )
 
 
+def validate_radiators(hass, data):
+    registry = er.async_get(hass)
+    for rule in data.get("comfort", {}).values():
+        if not (settings := rule.get("radiator")):
+            continue
+        target = registry.async_get(rule["target"])
+        if target and target.platform == DOMAIN:
+            raise ValueError("radiator_device")
+        if settings.get("input"):
+            related = [registry.async_get(settings[k]) for k in ("input", "selector")]
+            if (
+                not target
+                or not target.device_id
+                or any(
+                    not entry or entry.device_id != target.device_id
+                    for entry in related
+                )
+            ):
+                raise ValueError("radiator_pair")
+
+
 def labels(items):
     return [{"value": key, "label": item["name"]} for key, item in items.items()]
 
@@ -90,6 +111,7 @@ class Setup(config_entries.ConfigFlow, domain=DOMAIN):
                             )
 
                     data = await self.hass.async_add_executor_job(read)
+                    validate_radiators(self.hass, data)
                 return self.async_create_entry(
                     title=user_input["name"], data={"profile": data}
                 )
@@ -134,6 +156,7 @@ class Options(config_entries.OptionsFlow):
 
     def save(self, data, active=False):
         validate(data)
+        validate_radiators(self.hass, data)
         return self.async_create_entry(
             title="", data={"profile": data, "active": active}
         )
@@ -151,7 +174,14 @@ class Options(config_entries.OptionsFlow):
         if not self.active:
             options.append("comfort_import")
         if self.profile.get("comfort"):
-            options.extend(["comfort_edit", "comfort_rules_pick", "comfort_remove"])
+            options.extend(
+                [
+                    "comfort_edit",
+                    "comfort_rules_pick",
+                    "comfort_radiator_pick",
+                    "comfort_remove",
+                ]
+            )
         return self.async_show_menu(step_id="comfort_menu", menu_options=options)
 
     async def async_step_comfort_import(self, user_input=None):
@@ -185,7 +215,13 @@ class Options(config_entries.OptionsFlow):
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 error = (
                     str(exc)
-                    if str(exc) in ("heat_target", "duplicate_entity")
+                    if str(exc)
+                    in (
+                        "heat_target",
+                        "duplicate_entity",
+                        "radiator_device",
+                        "radiator_pair",
+                    )
                     else "invalid_profile"
                 )
         return form(
@@ -299,6 +335,48 @@ class Options(config_entries.OptionsFlow):
             item["name"],
         )
 
+    async def async_step_comfort_radiator_pick(self, user_input=None):
+        if user_input is None:
+            return self.comfort_picker("comfort_radiator_pick")
+        self.key = user_input["item"]
+        return await self.async_step_comfort_radiator()
+
+    async def async_step_comfort_radiator(self, user_input=None):
+        item = self.profile["comfort"][self.key]
+        defaults = {"band": 0.25, "limit": 3, "timeout": 60, **item.get("radiator", {})}
+        error = None
+        if user_input is not None:
+            data = deepcopy(dict(self.profile))
+            rule = data["comfort"][self.key]
+            if user_input.get("sensor"):
+                rule["radiator"] = {
+                    **{k: defaults[k] for k in ("band", "limit", "timeout")},
+                    **user_input,
+                }
+            else:
+                rule.pop("radiator", None)
+            if error is None:
+                try:
+                    return self.save(data, self.active)
+                except ValueError as exc:
+                    error = str(exc)
+        fields = [
+            ("sensor", entity("sensor"), False),
+            ("band", number(0.1, 1, 0.05), False),
+            ("limit", number(0.5, 5, 0.5), False),
+            ("timeout", number(10, 180), False),
+            ("input", entity("number"), False),
+            ("selector", entity("select"), False),
+        ]
+        return form(
+            self,
+            "comfort_radiator",
+            fields,
+            user_input or defaults,
+            error,
+            item["name"],
+        )
+
     async def async_step_comfort_remove(self, user_input=None):
         if user_input is None:
             return self.comfort_picker("comfort_remove")
@@ -324,7 +402,11 @@ class Options(config_entries.OptionsFlow):
         if user_input is not None:
             data = deepcopy(dict(self.profile))
             rule = {
-                **{k: item[k] for k in EXTRA_FIELDS | {"away", "delay"} if k in item},
+                **{
+                    k: item[k]
+                    for k in EXTRA_FIELDS | {"away", "delay", "radiator"}
+                    if k in item
+                },
                 **user_input,
             }
             if not rule.get("people") and not rule.get("home_signal"):

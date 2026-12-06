@@ -216,6 +216,7 @@ def validate(data):
             <= (
                 {"name", "target", "home", "away", "people", "delay", "reference"}
                 | EXTRA_FIELDS
+                | {"radiator"}
             ),
             "invalid_profile",
         )
@@ -230,6 +231,26 @@ def validate(data):
                 not rule.get("people") and not EXTRA_FIELDS.intersection(rule),
                 "conflicting_profile",
             )
+        radiator = rule.get("radiator")
+        if radiator is not None:
+            require(rule.get("reference") != rule["target"], "conflicting_profile")
+            require(
+                isinstance(radiator, dict)
+                and set(radiator)
+                <= {"sensor", "band", "limit", "timeout", "input", "selector"},
+                "invalid_profile",
+            )
+            entity(radiator.get("sensor"), "sensor")
+            number(radiator.get("band", 0.25), 0.1, 1)
+            number(radiator.get("limit", 3), 0.5, 5)
+            number(radiator.get("timeout", 60), 10, 180, integer=True)
+            require(
+                bool(radiator.get("input")) == bool(radiator.get("selector")),
+                "radiator_pair",
+            )
+            if radiator.get("input"):
+                claim(entity(radiator["input"], "number"))
+                claim(entity(radiator["selector"], "select"))
         number(rule.get("home"), 5, 35)
         people = rule.get("people", [])
         require(isinstance(people, list), "invalid_profile")

@@ -125,7 +125,8 @@
           "comfort_edit": "Edit room profile",
           "comfort_remove": "Remove profile",
           "comfort_import": "Import profiles",
-          "comfort_rules_pick": "Edit devices, boost & windows"
+          "comfort_rules_pick": "Edit devices, boost & windows",
+          "comfort_radiator_pick": "Edit radiator control"
         }
       },
       "comfort_edit": {
@@ -196,6 +197,24 @@
           "window_temp": "Temperature while airing (°C)",
           "window_minutes": "Open-window delay (minutes)"
         }
+      },
+      "comfort_radiator_pick": {
+        "title": "Edit radiator control",
+        "data": {
+          "item": "Room and radiator"
+        }
+      },
+      "comfort_radiator": {
+        "title": "Edit radiator control",
+        "description": "{detail} · Select a separate room sensor. Clear the sensor to disable correction. Configure the two Aqara fields together.",
+        "data": {
+          "sensor": "Room temperature sensor",
+          "band": "Setpoint tolerance (°C)",
+          "limit": "Maximum setpoint correction (°C)",
+          "timeout": "Room sensor timeout (minutes)",
+          "input": "Aqara: external temperature input",
+          "selector": "Aqara: internal/external sensor selector"
+        }
       }
     },
     "error": {
@@ -213,7 +232,9 @@
       "bindings_missing": "Check missing bindings or service. {detail}",
       "in_use": "The item is still in use.",
       "heat_target": "Choose an available thermostat that supports heating.",
-      "conflicting_profile": "A profile with an external source cannot have its own rules. A source cannot be another profile target."
+      "conflicting_profile": "A profile with an external source cannot have its own rules. A source cannot be another profile target.",
+      "radiator_pair": "The external input and sensor selector must belong to the same radiator device.",
+      "radiator_device": "Choose a physical radiator thermostat for this profile."
     }
   },
   "entity": {
@@ -261,6 +282,9 @@
       },
       "boost_end": {
         "name": "Boost ends"
+      },
+      "radiator_target": {
+        "name": "Corrected radiator setpoint"
       }
     }
   }
