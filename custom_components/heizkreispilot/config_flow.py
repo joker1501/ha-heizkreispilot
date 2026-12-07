@@ -233,13 +233,18 @@ TEXT = {
 }
 
 
+PUMP_BINDINGS = ("kind", "entity", "mode", "control", "circuits") + tuple(
+    "measured_" + f for f in ("flow", "head", "power", "rpm")
+)
+
+
 def bindings(profile):
     """What active control reads and switches; the rest are names and numbers."""
     fields = ("sensor", "valve", "source", "driver", "circuit")
     return (
         {k: [r.get(f) for f in fields] for k, r in profile["rooms"].items()},
         {
-            k: {f: v for f, v in p.items() if f != "name"}
+            k: {f: v for f, v in p.items() if f in PUMP_BINDINGS}
             for k, p in profile["pumps"].items()
         },
         profile.get("outdoor"),
@@ -1320,6 +1325,7 @@ class Options(config_entries.OptionsFlow):
             head_max=5.0,
             night_head_max=2.5,
             head_per_valve=0.3,
+            deadband=0.55,
             night_start="21:30",
             night_end="05:00",
         )
@@ -1385,7 +1391,10 @@ class Options(config_entries.OptionsFlow):
                     not any(k.startswith("measured_") for k in item),
                 ),
             ]
-        fields.append(("advanced", [("delay", number(0, 900), True)], True))
+        advanced = [("delay", number(0, 900), True)]
+        if kind == "pressure":
+            advanced.append(("deadband", number(0.1, 2, 0.05), True))
+        fields.append(("advanced", advanced, True))
         if item:
             fields.append(("remove", bool, False))
         return form(self, "pump", fields, user_input or {**defaults, **item}, error)

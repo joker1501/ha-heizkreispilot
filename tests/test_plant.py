@@ -242,6 +242,44 @@ class SystemTests(unittest.TestCase):
                 ["fbh_pumpe_unreachable", "fbh_pumpe_write"],
             )
 
+    def test_pump_setpoint_follows_from_the_chosen_difference(self):
+        pump = dict(
+            kind="pressure",
+            name="P",
+            entity="number.head",
+            circuits=["1"],
+            mode="select.mode",
+            control="sensor.control",
+            mode_value="normal",
+            control_value="constant",
+            delay=180,
+            head_min=2,
+            head_max=5,
+            night_head_max=2.5,
+            head_per_valve=0.3,
+            night_start="21:30",
+            night_end="05:00",
+        )
+        self.state("switch.a", "on")  # one open valve: 2.3 m wanted
+        self.state("number.head", "2.6")
+        self.state("select.mode", "normal")
+        self.state("sensor.control", "constant")
+
+        def writes(**settings):
+            self.cfg["pumps"]["p"] = dict(pump, **settings)
+            layout.validate(self.cfg)
+            self.calls.clear()
+            controller = self.start(pump="p").pump
+            with patch.object(controller, "_night", return_value=False):
+                controller._tick({})
+            return [d["value"] for n, d in self.calls if n == "number/set_value"]
+
+        # 0.3 m apart: inside the default of 0.55 m nothing is written.
+        self.assertEqual(writes(), [])
+        self.assertEqual(writes(deadband=0.2), [2.3])
+        with self.assertRaises(ValueError):
+            writes(deadband=0.05)
+
     def test_dashboard_overview_follows_the_installation(self):
         self.cfg["comfort"] = {
             "x": {"name": "a", "target": "climate.a", "home": 21},

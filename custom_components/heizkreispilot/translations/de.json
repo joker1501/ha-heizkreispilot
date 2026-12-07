@@ -143,7 +143,11 @@
           "advanced": {
             "name": "Erweitert",
             "data": {
-              "delay": "Ventilöffnungszeit in Sekunden"
+              "delay": "Ventilöffnungszeit in Sekunden",
+              "deadband": "Sollwert erst ändern ab (m)"
+            },
+            "data_description": {
+              "deadband": "Die Pumpe bekommt erst einen neuen Sollwert, wenn er mindestens so weit vom eingestellten abweicht. Ein kleinerer Wert folgt den Ventilen genauer, schreibt aber öfter über Bluetooth."
             }
           }
         }

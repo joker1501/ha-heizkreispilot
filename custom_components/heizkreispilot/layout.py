@@ -224,6 +224,7 @@ def validate(data):
                     "head_max",
                     "night_head_max",
                     "head_per_valve",
+                    "deadband",
                     "night_start",
                     "night_end",
                     "measured_flow",
@@ -263,6 +264,7 @@ def validate(data):
             maximum = number(p.get("head_max"), minimum, 50)
             number(p.get("night_head_max"), minimum, maximum)
             number(p.get("head_per_valve"), 0, 5)
+            number(p.get("deadband", 0.55), 0.1, 2)
             for f in ("night_start", "night_end"):
                 require(
                     isinstance(p.get(f), str) and CLOCK.fullmatch(p[f]), "invalid_time"

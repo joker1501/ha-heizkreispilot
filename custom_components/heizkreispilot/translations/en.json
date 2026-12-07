@@ -143,7 +143,11 @@
           "advanced": {
             "name": "Advanced",
             "data": {
-              "delay": "Valve opening time in seconds"
+              "delay": "Valve opening time in seconds",
+              "deadband": "Change the setpoint only from (m)"
+            },
+            "data_description": {
+              "deadband": "The pump gets a new setpoint only if it differs at least this much from the one in force. A smaller value follows the valves more closely but writes more often over Bluetooth."
             }
           }
         }

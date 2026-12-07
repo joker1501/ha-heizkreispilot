@@ -58,9 +58,9 @@ class PressurePump(Component):
             "night_head_max"
         )  # nachts max. Foerderhoehe (m), None = kein Deckel
         self.night_head_max = float(nhm) if nhm is not None else None
-        self.deadband = float(
-            a.get("deadband", 0.55)
-        )  # ~2 Ventile; 14-Tage-Replay: 4,6 statt 11,4 Schreibvorgänge/h
+        # A new setpoint is written only this far from the one in force. 0.55 m
+        # is about two valves; a 14-day replay: 4.6 instead of 11.4 writes/h.
+        self.deadband = float(a.get("deadband", 0.55))
         self.min_up = int(a.get("min_write_interval_up", 300))
         self.min_down = int(a.get("min_write_interval_down", 120))
         self.setpoint_entity = a["setpoint_entity"]
