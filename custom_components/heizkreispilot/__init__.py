@@ -81,9 +81,8 @@ def _prune_devices(hass, entry, profile):
                 entities, device.id, include_disabled_entities=True
             )
         ):
-            registry.async_update_device(
-                device.id, remove_config_entry_id=entry.entry_id
-            )
+            # The device belongs to this entry alone.
+            registry.async_remove_device(device.id)
 
 
 async def _reload(hass, entry):
