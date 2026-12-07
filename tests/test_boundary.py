@@ -473,6 +473,7 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
             (issue["translation_key"], issue["severity"]), ("alarm_sensor", "error")
         )
         self.assertEqual(issue["translation_placeholders"], {"message": text})
+        self.assertTrue(issue["is_persistent"])  # an HA restart repairs nothing
         kinds = {
             (None, "fbh_a_cold"): ("alarm_cold", "warning"),
             (None, "fbh_valve_a"): ("alarm_valve", "error"),

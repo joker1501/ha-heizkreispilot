@@ -134,8 +134,17 @@ class Runtime:
     def signal(self, key):
         return f"{DOMAIN}_{self.entry.entry_id}_{key}"
 
-    def sync_issue(self, issue_id, key=None, placeholders=None, severity="warning"):
-        """Create (with a translation key) or delete a repair issue on change only."""
+    def sync_issue(
+        self,
+        issue_id,
+        key=None,
+        placeholders=None,
+        severity="warning",
+        persistent=False,
+    ):
+        """Create (with a translation key) or delete a repair issue on change only.
+
+        A persistent issue is still shown after an HA restart."""
         wanted = key and (key, tuple(sorted((placeholders or {}).items())), severity)
         if self.issues.get(issue_id) == wanted or not (
             wanted or issue_id in self.issues
@@ -150,6 +159,7 @@ class Runtime:
             DOMAIN,
             issue_id,
             is_fixable=False,
+            is_persistent=persistent,
             severity=ir.IssueSeverity(severity),
             translation_key=key,
             translation_placeholders=placeholders,
@@ -173,6 +183,9 @@ class Runtime:
                 "alarm_" + kind,
                 {"message": message},
                 "warning" if kind == "cold" else "error",
+                # A restart does not repair anything: the alarm stays until its
+                # controller sees the cause gone.
+                persistent=True,
             )
 
     def alarm_ids(self, always=False):

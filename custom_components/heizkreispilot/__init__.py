@@ -5,7 +5,11 @@ import shutil
 
 from homeassistant.components import persistent_notification
 from homeassistant.const import Platform
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 from .layout import DOMAIN
 from .runtime import DATA_DIR, Runtime, room_thermostats
 
@@ -141,3 +145,7 @@ async def async_remove_entry(hass, entry):
     """Delete learned models, pulse state and logs of a removed installation."""
     base = Path(hass.config.path(DATA_DIR))
     await hass.async_add_executor_job(_delete_store, base, entry.entry_id)
+    # Alarms outlast a restart, so nothing else would clear them now.
+    for domain, issue_id in list(ir.async_get(hass).issues):
+        if domain == DOMAIN:
+            ir.async_delete_issue(hass, DOMAIN, issue_id)

@@ -212,7 +212,16 @@ class SystemTests(unittest.TestCase):
         p = self.start(pump="p").pump
         with patch.object(p, "_night", return_value=True):
             p._tick({})
-            self.assertEqual(self.calls, [])
+            # Reachable: an alarm from before the start is cleared, nothing is written.
+            self.assertEqual(
+                self.calls,
+                [
+                    (
+                        "persistent_notification/dismiss",
+                        {"notification_id": "fbh_pumpe_unreachable"},
+                    )
+                ],
+            )
             self.state("sensor.control", "constant")
             p.host.states = copy.deepcopy(self.states)
             p._tick({})
@@ -222,6 +231,16 @@ class SystemTests(unittest.TestCase):
             p.host.states = copy.deepcopy(self.states)
             p._tick({})
             self.assertIsNone(p._verify)
+            # After a restart the pump already holds the setpoint: no write is
+            # needed, so an earlier write alarm is over as well.
+            self.calls.clear()
+            again = self.start(pump="p").pump
+            with patch.object(again, "_night", return_value=True):
+                again._tick({})
+            self.assertEqual(
+                sorted(d["notification_id"] for _, d in self.calls),
+                ["fbh_pumpe_unreachable", "fbh_pumpe_write"],
+            )
 
     def test_dashboard_overview_follows_the_installation(self):
         self.cfg["comfort"] = {
@@ -612,6 +631,47 @@ class SystemTests(unittest.TestCase):
         self.assertEqual((fresh.gain, fresh.loss, fresh.tau_index), (0.9, 0.01, 3))
         old = thermostat.ThermalPredictor(20.0, self.now + 9 * DAY, saved)
         self.assertNotEqual(old.gain, 0.9)
+
+    def test_alarm_from_before_a_restart_stays_until_its_cause_is_gone(self):
+        def dismissed():
+            return {
+                d["notification_id"] for n, d in self.calls if n.endswith("/dismiss")
+            }
+
+        self.state("sensor.a", "22.5")  # room a needs no heat
+        plant = self.start()
+        manager = plant.components["fbh_manager"]
+        self.run_plant(plant, 3600)
+        # Rooms b and c started their valves: those work. Valve a proved nothing.
+        self.assertLessEqual({"fbh_valve_b", "fbh_valve_c"}, dismissed())
+        self.assertNotIn("fbh_valve_a", dismissed())
+        self.now += DAY
+        manager._valve_alarms(self.now)
+        self.assertIn("fbh_valve_a", dismissed())
+
+        # A pump that is still unreachable keeps its alarm, a reachable one drops it.
+        self.cfg["pumps"]["p"] = dict(
+            kind="pressure",
+            name="Erdgeschoss",
+            entity="number.head",
+            circuits=["1"],
+            mode="select.mode",
+            control="sensor.control",
+            mode_value="Normal",
+            control_value="Konstantdruck",
+            delay=180,
+        )
+        self.state("select.mode", "unavailable")
+        self.calls.clear()
+        pump = self.start(pump="p").pump
+        pump._tick({})
+        self.assertEqual(self.calls, [])
+        self.state("number.head", "3")
+        self.state("select.mode", "Normal")
+        self.state("sensor.control", "Konstantdruck")
+        pump.host.states = copy.deepcopy(self.states)
+        pump._tick({})
+        self.assertIn("fbh_pumpe_unreachable", dismissed())
 
     def test_model_does_not_train_on_invalid_reading(self):
         plant = self.start(False)

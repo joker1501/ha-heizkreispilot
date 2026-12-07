@@ -63,7 +63,10 @@ class Problem(Hub):
         return sorted(
             issue_id
             for (domain, issue_id), issue in ir.async_get(self.hass).issues.items()
-            if domain == DOMAIN and getattr(issue, "dismissed_version", None) is None
+            if domain == DOMAIN
+            # After a restart HA keeps issues that were not raised again as inactive.
+            and getattr(issue, "active", True)
+            and getattr(issue, "dismissed_version", None) is None
         )
 
     @property

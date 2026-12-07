@@ -14,6 +14,10 @@ from datetime import datetime, timedelta
 
 from .engine import Component
 
+# An alarm from before a start that nothing confirms or refutes is dropped after
+# this time: a room without heat demand cannot prove its valve.
+UNPROVEN_SECONDS = 86400
+
 
 class Manager(Component):
     def initialize(self):
@@ -82,6 +86,7 @@ class Manager(Component):
         self.state_file = str(self.args["state_file"])
         self.max_continuous_on = int(self.args.get("max_continuous_on_seconds", 10800))
         self._on_fail = {}
+        self._switched = set()  # valves that confirmed a start since this start
         self._init_at = time.time()
         self._notify_at = {}
         self._fmt_cache = {}
@@ -258,7 +263,17 @@ class Manager(Component):
                 msg = f"{actor} schaltet nicht ab (AUS-Befehl seit {self._fmt(st['stop_since'])} ohne Wirkung)."
             elif self._on_fail.get(valve, 0) >= 3:
                 msg = f"{actor} schaltet nicht ein (mehrfach keine Bestätigung)."
-            self._notify(self._valve_key(valve), msg)
+            key = self._valve_key(valve)
+            if (
+                msg is None
+                and self._notified.get(f"fbh_{key}") == "?"
+                and valve not in self._switched
+                and now - self._init_at < UNPROVEN_SECONDS
+            ):
+                # An alarm from before the start: a valve that did not switch
+                # shows that it works again only with its next confirmed start.
+                continue
+            self._notify(key, msg)
 
     def request_heat(
         self,
@@ -443,6 +458,7 @@ class Manager(Component):
                     st["started"] = changed
                 st["confirmed"] = True
                 self._on_fail.pop(valve, None)
+                self._switched.add(valve)
             else:
                 self._adopt_unmanaged(valve, now)
         elif state == "off" and st:
@@ -557,6 +573,7 @@ class Manager(Component):
                 if state == "on":
                     st["confirmed"] = True
                     self._on_fail.pop(valve, None)
+                    self._switched.add(valve)
                 # Initial cached OFF must not release a just-issued ON reservation.
                 if state == "off" and (
                     st["confirmed"] or now - st["started"] >= self.confirm_seconds

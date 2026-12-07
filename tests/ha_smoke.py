@@ -501,6 +501,13 @@ async def run(folder):
             "binary_sensor", DOMAIN, f"{entry.entry_id}_hub_problem"
         )
         assert hass.states.get(fault).state == "on", hass.states.get(fault)
+        # An alarm of the controllers is still shown after an HA restart; the
+        # other issues are checked anew at every start.
+        entry.runtime_data.sync_alarm(None, "fbh_valve_test_valve", "stuck")
+        alarm = issues.async_get_issue(DOMAIN, "alarm_heating_fbh_valve_test_valve")
+        assert alarm.is_persistent and alarm.active, alarm
+        entry.runtime_data.sync_alarm(None, "fbh_valve_test_valve", None)
+        assert not issues.async_get_issue(DOMAIN, conflict).is_persistent
         # The overview for a dashboard names only entities that exist.
         form = await open_step("dashboard")
         text = suggested(form["data_schema"])["yaml"]
@@ -566,6 +573,8 @@ async def run(folder):
             "require_restart"
         ] is False
         assert not store.exists(), list(store.iterdir())
+        left = [issue for domain, issue in issues.issues if domain == DOMAIN]
+        assert not left, left
         assert not warnings.messages, warnings.messages
     finally:
         await hass.async_stop()

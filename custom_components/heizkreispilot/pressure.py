@@ -100,7 +100,9 @@ class PressurePump(Component):
         self._last_target = None
         self._writes = []  # timestamps for the hourly statistics
         self._eval_handle = None
-        self._notified = {}
+        # "?" = unknown after a start: an alarm raised before it stays until the
+        # pump shows that its cause is gone.
+        self._notified = {key: "?" for key in ("unreachable", "write")}
         self.run_every(self._tick, self.datetime() + timedelta(seconds=10), 60)
         self.log(
             f"[FBH-PUMPE] gestartet ({'Beobachtung, schreibt nichts' if self.dry_run else 'aktiv'}) | "
@@ -319,6 +321,8 @@ class PressurePump(Component):
             and abs(target - cur) < self.deadband - 1e-9
             and not over_cap
         ):
+            if self._notified.get("write") == "?" and not self.dry_run:
+                self._notify("write", None)  # the pump holds the wanted setpoint
             return f"bleibt {cur:.1f} m"
         wait = self.min_down if (cur is not None and target < cur) else self.min_up
         if now - self._last_write < wait or now < self._backoff_until or self._verify:
