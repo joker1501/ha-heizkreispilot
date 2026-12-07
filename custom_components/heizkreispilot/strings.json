@@ -147,7 +147,7 @@
               "deadband": "Change the setpoint only from (m)"
             },
             "data_description": {
-              "deadband": "The pump gets a new setpoint only if it differs at least this much from the one in force. A smaller value follows the valves more closely but writes more often over Bluetooth."
+              "deadband": "The pump gets a new setpoint only if it differs at least this much from the one in force; 0.3 m is one valve. A larger value writes less often over Bluetooth. When a valve closes, the setpoint is lowered regardless, collected over one minute."
             }
           }
         }

@@ -260,25 +260,55 @@ class SystemTests(unittest.TestCase):
             night_start="21:30",
             night_end="05:00",
         )
-        self.state("switch.a", "on")  # one open valve: 2.3 m wanted
-        self.state("number.head", "2.6")
+        self.state("switch.a", "on")
+        self.state("switch.b", "on")  # two open valves: 2.6 m wanted
+        self.state("number.head", "2.9")
         self.state("select.mode", "normal")
         self.state("sensor.control", "constant")
 
-        def writes(**settings):
+        def start(**settings):
             self.cfg["pumps"]["p"] = dict(pump, **settings)
             layout.validate(self.cfg)
             self.calls.clear()
             controller = self.start(pump="p").pump
-            with patch.object(controller, "_night", return_value=False):
-                controller._tick({})
+            night = patch.object(controller, "_night", return_value=False)
+            night.start()
+            self.addCleanup(night.stop)
+            return controller
+
+        def tick(controller, seconds=0):
+            self.now += seconds
+            controller.host.states = copy.deepcopy(self.states)
+            controller._tick({})
             return [d["value"] for n, d in self.calls if n == "number/set_value"]
 
-        # 0.3 m apart: inside the default of 0.55 m nothing is written.
-        self.assertEqual(writes(), [])
-        self.assertEqual(writes(deadband=0.2), [2.3])
+        # 0.3 m apart is one valve: written by default, not with a wider setting.
+        self.assertEqual(tick(start()), [2.6])
+        self.assertEqual(tick(start(deadband=0.55)), [])
         with self.assertRaises(ValueError):
-            writes(deadband=0.05)
+            start(deadband=0.05)
+
+        # A closing valve lowers at once whatever the setting, so the circuits
+        # still open do not get its share of the head. Valves closing within
+        # a minute share one write.
+        self.state("number.head", "2.6")
+        controller = start(deadband=0.55)
+        self.assertEqual(tick(controller), [])
+        self.state("switch.b", "off", age=0)
+        self.assertEqual(tick(controller, 5), [])
+        self.state("switch.a", "off", age=0)
+        self.assertEqual(tick(controller, 20), [])
+        self.assertEqual(tick(controller, 40), [2.0])
+        self.state("number.head", "2.0")
+        # Raising keeps the setting and the pause after a write.
+        self.state("switch.a", "on", age=0)
+        self.state("switch.b", "on", age=0)
+        self.assertEqual(tick(controller, 200), [2.0])  # open, but written 200 s ago
+        self.assertEqual(tick(controller, 120), [2.0, 2.6])
+        self.state("number.head", "2.6")
+        self.state("switch.b", "off", age=0)
+        self.assertEqual(tick(controller, 5), [2.0, 2.6])
+        self.assertEqual(tick(controller, 61), [2.0, 2.6, 2.3])
 
     def test_dashboard_overview_follows_the_installation(self):
         self.cfg["comfort"] = {

@@ -9,8 +9,12 @@ Regeln (Konzept vom 03.12.2026):
 - Kälter draußen -> etwas höher; Vorlauf über Referenz -> höher, darunter -> niedriger
   (gemeinsam nach oben gedeckelt).
 - Nachtabsenkung 21:30-05:00 nur für die Pumpe (-night_offset).
-- Nicht zu oft schreiben: Totband 0,55 m, Mindestabstand (Erhöhen 5 min, Senken 2 min),
-  geschrieben wird nur über die HA-Integration (Bluetooth, jede Aktion eigene Verbindung).
+- Nicht zu oft schreiben: Totband 0,3 m (ein Ventil), Mindestabstand (Erhöhen 5 min,
+  Senken 2 min), geschrieben wird nur über die HA-Integration (Bluetooth, jede Aktion
+  eigene Verbindung).
+- Schließt ein Ventil, wird ohne Totband gesenkt, damit kein zu hoher Druck auf den
+  restlichen Kreisen liegt (Geräusche). Alle Ventile, die innerhalb der Sammelzeit
+  (60 s) schließen, teilen sich einen Schreibvorgang.
 - dry_run: true (Phase 1) rechnet und protokolliert nur, schreibt nie an die Pumpe.
 - Schaltet die Pumpe nie auf Stopp und ändert nie die Betriebsart.
 
@@ -58,9 +62,13 @@ class PressurePump(Component):
             "night_head_max"
         )  # nachts max. Foerderhoehe (m), None = kein Deckel
         self.night_head_max = float(nhm) if nhm is not None else None
-        # A new setpoint is written only this far from the one in force. 0.55 m
-        # is about two valves; a 14-day replay: 4.6 instead of 11.4 writes/h.
-        self.deadband = float(a.get("deadband", 0.55))
+        # A new setpoint is written only this far from the one in force; 0.3 m
+        # is one valve. A closing valve lowers without it, see _decide.
+        self.deadband = float(a.get("deadband", 0.3))
+        # Valves closing within this time share one write. A thermal actuator
+        # needs minutes to close, so the head is still down before the valve is.
+        self.collect = int(a.get("close_collect_seconds", 60))
+        self._closing_since = None
         self.min_up = int(a.get("min_write_interval_up", 300))
         self.min_down = int(a.get("min_write_interval_down", 120))
         self.setpoint_entity = a["setpoint_entity"]
@@ -173,9 +181,13 @@ class PressurePump(Component):
             self.run_in(self._tick, self.open_delay + 2)
         else:
             self._on_since.pop(entity, None)
-            # lower at the same time as the valve closes (batched for simultaneous OFFs)
+            # Lower while the valve closes, once for all that close together.
+            if self._closing_since is None:
+                self._closing_since = now
             if self._eval_handle is None:
-                self._eval_handle = self.run_in(self._tick_after_close, 2)
+                self._eval_handle = self.run_in(
+                    self._tick_after_close, self.collect + 1
+                )
 
     def _tick_after_close(self, kwargs):
         self._eval_handle = None
@@ -189,6 +201,8 @@ class PressurePump(Component):
                 self._on_since[v] = self._ts(raw.get("last_changed"), now)
             elif not on and v in self._on_since:
                 self._on_since.pop(v, None)
+                if self._closing_since is None:
+                    self._closing_since = now
 
     # ---------- control ----------
     def target_head(self, now):
@@ -313,6 +327,21 @@ class PressurePump(Component):
             return f"pausiert ({reason})"
         self._paused_reason = None
         cur = self._current
+        if self._closing_since is not None:
+            if cur is None or target > cur - 0.05:
+                self._closing_since = None  # nothing to lower
+            else:
+                # A valve closed: the remaining circuits must not get its share
+                # of the head. No deadband, only the time to collect the others.
+                if (
+                    now - self._closing_since < self.collect
+                    or now - self._last_write < self.collect
+                    or now < self._backoff_until
+                    or self._verify
+                ):
+                    return f"wartet ({target:.1f} m)"
+                self._closing_since = None
+                return self._write(now, target)
         over_cap = (
             cap is not None and cur is not None and cur > cap + 0.05
         )  # nachts ueber Deckel: Totband ignorieren

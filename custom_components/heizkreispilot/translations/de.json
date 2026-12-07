@@ -147,7 +147,7 @@
               "deadband": "Sollwert erst ändern ab (m)"
             },
             "data_description": {
-              "deadband": "Die Pumpe bekommt erst einen neuen Sollwert, wenn er mindestens so weit vom eingestellten abweicht. Ein kleinerer Wert folgt den Ventilen genauer, schreibt aber öfter über Bluetooth."
+              "deadband": "Die Pumpe bekommt erst einen neuen Sollwert, wenn er mindestens so weit vom eingestellten abweicht; 0,3 m ist ein Ventil. Ein größerer Wert schreibt seltener über Bluetooth. Schließt ein Ventil, wird der Sollwert unabhängig davon gesenkt, gesammelt über eine Minute."
             }
           }
         }

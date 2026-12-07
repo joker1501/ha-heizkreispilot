@@ -1325,7 +1325,7 @@ class Options(config_entries.OptionsFlow):
             head_max=5.0,
             night_head_max=2.5,
             head_per_valve=0.3,
-            deadband=0.55,
+            deadband=0.3,
             night_start="21:30",
             night_end="05:00",
         )

@@ -568,7 +568,7 @@ async def run(folder):
         # A pressure pump offers from which difference its setpoint is rewritten.
         form = await open_step("heating", "pump_pressure")
         folded = suggested(form["data_schema"])["advanced"]
-        assert folded == {"delay": 180, "deadband": 0.55}, folded
+        assert folded == {"delay": 180, "deadband": 0.3}, folded
         # Under active control the dialogs stay complete. A change of what is
         # read or switched is checked like the handover and keeps the mode.
         for target in (thermostat, "climate.test_radiator"):
