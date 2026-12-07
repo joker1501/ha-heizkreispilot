@@ -166,7 +166,11 @@ def form(handler, step, fields, defaults=None, error=None, details=None):
         step_id=step,
         data_schema=vol.Schema(build(fields, defaults or {})),
         errors={"base": error} if error else {},
-        description_placeholders={"detail": details or ""},
+        description_placeholders={
+            "detail": details or "",
+            # What keeps a change from being stored under active control.
+            "problem": getattr(handler, "problem", ""),
+        },
     )
 
 
@@ -227,6 +231,20 @@ TEXT = {
         "parallel": "at once",
     },
 }
+
+
+def bindings(profile):
+    """What active control reads and switches; the rest are names and numbers."""
+    fields = ("sensor", "valve", "source", "driver", "circuit")
+    return (
+        {k: [r.get(f) for f in fields] for k, r in profile["rooms"].items()},
+        {
+            k: {f: v for f, v in p.items() if f != "name"}
+            for k, p in profile["pumps"].items()
+        },
+        profile.get("outdoor"),
+        profile.get("flow"),
+    )
 
 
 class Setup(config_entries.ConfigFlow, domain=DOMAIN):
@@ -312,12 +330,56 @@ class Options(config_entries.OptionsFlow):
         language = "de" if self.hass.config.language.startswith("de") else "en"
         return TEXT[language][key]
 
-    def save(self, data, active=False):
+    def save(self, data, active=None):
+        """Store the installation; the operating mode stays unless given.
+
+        Under active control a change of what is read and switched must pass
+        the checks of the handover, so a new valve cannot start unchecked."""
         validate(data)
         validate_radiators(self.hass, data)
+        if active is None:
+            active = self.active
+        if not (data["rooms"] or data.get("comfort")):
+            active = False  # nothing left to control
+        if active and bindings(data) != bindings(self.profile):
+            error, self.problem = self.handover_error(data)
+            if error:
+                raise ValueError(
+                    {"actuator_conflict": "active_conflict"}.get(
+                        error, "active_bindings"
+                    )
+                )
         return self.async_create_entry(
             title="", data={"profile": data, "active": active}
         )
+
+    def handover_error(self, profile):
+        """Why active control may not run this installation: (error, detail)."""
+        missing = sorted(
+            k for k in input_ids(profile) if self.hass.states.get(k) is None
+        )
+        empty_pumps = [
+            p["name"] for p in profile["pumps"].values() if not valves_for(profile, p)
+        ]
+        hm = any(r["driver"] == "homematic" for r in profile["rooms"].values())
+        if hm and not self.hass.services.has_service(
+            "homematicip_local", "switch_set_on_time"
+        ):
+            missing.append("homematicip_local.switch_set_on_time")
+        for p in profile["pumps"].values():
+            state = self.hass.states.get(p["entity"])
+            if (
+                p["kind"] == "pressure"
+                and state
+                and state.attributes.get("unit_of_measurement") != "m"
+            ):
+                missing.append(p["entity"] + " (m)")
+        if missing or empty_pumps:
+            return "bindings_missing", ", ".join(missing + empty_pumps)
+        found = legacy.conflicts(self.hass, profile)
+        if found:
+            return "actuator_conflict", conflict_text(found)
+        return None, ""
 
     def thermostats(self):
         return room_thermostats(self.hass, self.config_entry, self.profile)
@@ -417,12 +479,10 @@ class Options(config_entries.OptionsFlow):
                 options["open_profile_" + key] = (
                     f"{rule['name']} · {self.text('radiator')} · {rule['home']:.1f} °C"
                 )
-        steps = ["radiator_add"]
-        if not self.active:
-            steps.insert(0, "room_add")
-            if legacy.candidates(self.hass):
-                steps.append("migrate")
-            steps.append("comfort_import")
+        steps = ["room_add", "radiator_add"]
+        if legacy.candidates(self.hass):
+            steps.append("migrate")
+        steps.append("comfort_import")
         options.update({step: self.text(step) for step in steps})
         return self.async_show_menu(step_id="rooms", menu_options=options)
 
@@ -459,22 +519,18 @@ class Options(config_entries.OptionsFlow):
         else:
             if self.key:
                 options.append("comfort_reset")
-            if not self.active:
-                options = ["room", *options, "room_remove"]
+            options = ["room", *options, "room_remove"]
         return self.async_show_menu(
             step_id="room_menu",
             menu_options=options,
+            # HA fills no placeholders into the title of a menu.
             description_placeholders={
-                "name": rule["name"],
-                "detail": f"{rule['target']} · {rule['home']:.1f} °C",
+                "detail": f"{rule['name']} · {rule['target']} · {rule['home']:.1f} °C"
             },
         )
 
     async def async_step_heating(self, user_input=None):
         """Night setback, sensors, pumps and circuits."""
-        if self.active:
-            # The plant itself is changed in observation mode.
-            return await self.async_step_environment()
         profile = self.profile
         options = {"environment": self.text("environment")}
         for key, pump in profile["pumps"].items():
@@ -517,7 +573,7 @@ class Options(config_entries.OptionsFlow):
                         "hvac_modes", []
                     ):
                         raise ValueError("heat_target")
-                return self.save(data, self.active)
+                return self.save(data)
             except (ValueError, KeyError, TypeError, OSError) as exc:
                 error = (
                     str(exc)
@@ -570,7 +626,7 @@ class Options(config_entries.OptionsFlow):
                 rule["override_minutes"] = int(rule["override_minutes"])
             self.store_rule(data, rule)
             try:
-                return self.save(data, self.active)
+                return self.save(data)
             except ValueError as exc:
                 error = str(exc)
         current = user_input if user_input is not None else item
@@ -692,7 +748,7 @@ class Options(config_entries.OptionsFlow):
             else:
                 rule.pop("radiator", None)
             try:
-                return self.save(data, self.active)
+                return self.save(data)
             except ValueError as exc:
                 error = str(exc)
         fields = [
@@ -828,7 +884,7 @@ class Options(config_entries.OptionsFlow):
             rule.pop("slots", None)
         self.store_rule(data, rule)
         try:
-            return self.save(data, self.active)
+            return self.save(data)
         except ValueError as exc:
             reason = str(exc)
             return self.async_abort(
@@ -841,7 +897,7 @@ class Options(config_entries.OptionsFlow):
         if user_input and user_input.get("confirm"):
             data = deepcopy(dict(self.profile))
             del data["comfort"][self.key]
-            return self.save(data, self.active)
+            return self.save(data)
         return form(
             self,
             "comfort_confirm",
@@ -882,7 +938,7 @@ class Options(config_entries.OptionsFlow):
             else:
                 self.store_rule(data, rule)
                 try:
-                    return self.save(data, self.active)
+                    return self.save(data)
                 except ValueError as exc:
                     error = str(exc)
         fields = []
@@ -921,43 +977,14 @@ class Options(config_entries.OptionsFlow):
         if user_input is not None:
             active = user_input["active"]
             if not active:
-                return self.save(self.profile)
+                return self.save(self.profile, False)
             if not user_input.get("handover") or not (
                 self.profile["rooms"] or self.profile.get("comfort")
             ):
                 error = "handover_required"
             else:
-                missing = sorted(
-                    k
-                    for k in input_ids(self.profile)
-                    if self.hass.states.get(k) is None
-                )
-                empty_pumps = [
-                    p["name"]
-                    for p in self.profile["pumps"].values()
-                    if not valves_for(self.profile, p)
-                ]
-                hm = any(
-                    r["driver"] == "homematic" for r in self.profile["rooms"].values()
-                )
-                if hm and not self.hass.services.has_service(
-                    "homematicip_local", "switch_set_on_time"
-                ):
-                    missing.append("homematicip_local.switch_set_on_time")
-                for p in self.profile["pumps"].values():
-                    state = self.hass.states.get(p["entity"])
-                    if (
-                        p["kind"] == "pressure"
-                        and state
-                        and state.attributes.get("unit_of_measurement") != "m"
-                    ):
-                        missing.append(p["entity"] + " (m)")
-                found = legacy.conflicts(self.hass, self.profile)
-                if missing or empty_pumps:
-                    error, detail = "bindings_missing", ", ".join(missing + empty_pumps)
-                elif found:
-                    error, detail = "actuator_conflict", conflict_text(found)
-                else:
+                error, detail = self.handover_error(self.profile)
+                if not error:
                     return self.save(self.profile, True)
         return form(
             self,
@@ -985,11 +1012,8 @@ class Options(config_entries.OptionsFlow):
                     "end": str(user_input.get("setback_end", ""))[:5],
                     "delta": float(user_input["setback_delta"]),
                 }
-            # The setback is a setpoint rule. New sensors are a new binding and
-            # are checked in observation first.
-            same = all(data.get(f) == self.profile.get(f) for f in ("outdoor", "flow"))
             try:
-                return self.save(data, self.active and same)
+                return self.save(data)
             except ValueError as exc:
                 error = str(exc)
         night = self.profile.get("setback", {})
@@ -1041,9 +1065,10 @@ class Options(config_entries.OptionsFlow):
         data = deepcopy(dict(self.profile))
         del data[group][self.key]
         try:
-            return self.save(data)
+            validate(data)
         except ValueError:
             raise ValueError("in_use") from None
+        return self.save(data)
 
     async def async_step_circuit_add(self, user_input=None):
         self.key = None

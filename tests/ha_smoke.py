@@ -225,7 +225,9 @@ async def run(folder):
             "comfort_more",
             "room_remove",
         ], flow
-        assert flow["description_placeholders"]["name"] == "Test room", flow
+        assert flow["description_placeholders"]["detail"].startswith("Test room · "), (
+            flow
+        )
         flow = await configure(flow["flow_id"], {"next_step_id": "comfort"})
         assert [str(key) for key in flow["data_schema"].schema] == [
             "home",
@@ -563,6 +565,64 @@ async def run(folder):
         assert report["active"] is False and report["reports"]
         store = Path(hass.config.path("heizkreispilot_data"))
         assert (store / entry.entry_id / "delays.json").exists()
+        # Under active control the dialogs stay complete. A change of what is
+        # read or switched is checked like the handover and keeps the mode.
+        for target in (thermostat, "climate.test_radiator"):
+            state = hass.states.get(target)
+            hass.states.async_set(target, "off", dict(state.attributes))
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": thermostat, "hvac_mode": "off"},
+            blocking=True,
+        )
+        await edit(("operation",), {"active": True, "handover": True})
+        assert entry.options["active"] is True, entry.options
+        flow = await open_step(*room_steps)
+        assert flow["menu_options"][0] == "room", flow
+        assert flow["menu_options"][-1] == "room_remove", flow
+        # HA fills no placeholders into a menu title: the name is in the text.
+        assert flow["description_placeholders"]["detail"].startswith("Test room · ")
+        assert "room_add" in (await open_step("rooms"))["menu_options"]
+        flow = await open_step("heating")
+        assert flow["type"] == "menu" and "pump_relay" in flow["menu_options"], flow
+        hass.states.async_set("sensor.other_room", "21", {"unit_of_measurement": "°C"})
+        form = await open_step(*room_steps, "room")
+        values = suggested(form["data_schema"])
+        values["advanced"] = {
+            k: v for k, v in values["advanced"].items() if v is not None
+        }
+        done = await configure(
+            form["flow_id"], {**values, "sensor": "sensor.other_room"}
+        )
+        assert done["type"] == "create_entry", done
+        await hass.async_block_till_done()
+        (room,) = entry.options["profile"]["rooms"].values()
+        assert room["sensor"] == "sensor.other_room" and entry.options["active"], room
+        # An old thermostat switching the valve again refuses such a change.
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": "climate.thermostat_ki_test", "hvac_mode": "heat"},
+            blocking=True,
+        )
+        form = await open_step(*room_steps, "room")
+        refused = await configure(form["flow_id"], values)
+        assert refused["errors"] == {"base": "active_conflict"}, refused
+        assert (
+            "climate.thermostat_ki_test"
+            in refused["description_placeholders"]["problem"]
+        ), refused
+        # A rule is no binding and is stored all the same.
+        await edit((*room_steps, "comfort"), {"home": 20.5, "advanced": {}})
+        assert entry.options["active"] is True
+        await hass.services.async_call(
+            "climate",
+            "set_hvac_mode",
+            {"entity_id": "climate.thermostat_ki_test", "hvac_mode": "off"},
+            blocking=True,
+        )
+        await edit(("operation",), {"active": False})
         # Removing a room takes its rules and its device along.
         await edit((*room_steps, "room_remove"), {"confirm": True})
         profile = entry.options["profile"]

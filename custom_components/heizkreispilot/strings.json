@@ -179,7 +179,7 @@
       },
       "comfort_import": {
         "title": "Import profiles",
-        "description": "Adds profiles in observation mode and preserves existing assignments.",
+        "description": "Adds profiles. Existing bindings are kept.",
         "data": {
           "file": "Profile file (.json)"
         }
@@ -303,10 +303,10 @@
       },
       "rooms": {
         "title": "Rooms",
-        "description": "Choose a room to set it up, or add a new one. New rooms and changed valves are available in observation mode only."
+        "description": "Choose a room to set it up, or add a new one. Under active control every change takes effect at once."
       },
       "room_menu": {
-        "title": "{name}",
+        "title": "Room",
         "description": "{detail}\n\nChoose what to change. Every change is saved at once. Without rules the temperature set at the thermostat applies.",
         "menu_options": {
           "room": "Name, sensor & valve",
@@ -402,7 +402,9 @@
       "radiator_device": "Choose a physical radiator thermostat for this profile.",
       "actuator_conflict": "Switch these thermostats off first, they still switch a valve: {detail}",
       "invalid_days": "Choose at least one day.",
-      "slots_or_schedule": "Use either an HA schedule or time windows."
+      "slots_or_schedule": "Use either an HA schedule or time windows.",
+      "active_bindings": "The installation is under active control, so everything must be bound and present. Please check: {problem}",
+      "active_conflict": "The installation is under active control. Switch these thermostats off first, they still switch a valve: {problem}"
     },
     "abort": {
       "no_legacy": "No thermostat found that switches a valve.",

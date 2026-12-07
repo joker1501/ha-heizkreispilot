@@ -179,7 +179,7 @@
       },
       "comfort_import": {
         "title": "Profile importieren",
-        "description": "Fügt Profile im Beobachtungsmodus hinzu. Vorhandene Zuordnungen bleiben erhalten.",
+        "description": "Fügt Profile hinzu. Vorhandene Zuordnungen bleiben erhalten.",
         "data": {
           "file": "Profildatei (.json)"
         }
@@ -303,10 +303,10 @@
       },
       "rooms": {
         "title": "Räume",
-        "description": "Wähle einen Raum, um ihn einzustellen, oder lege einen neuen an. Neue Räume und geänderte Ventile gibt es nur im Beobachtungsmodus."
+        "description": "Wähle einen Raum, um ihn einzustellen, oder lege einen neuen an. Regelt die Anlage aktiv, wirkt jede Änderung sofort."
       },
       "room_menu": {
-        "title": "{name}",
+        "title": "Raum",
         "description": "{detail}\n\nWähle, was du ändern möchtest. Jede Änderung wird sofort gespeichert. Ohne Regeln gilt die Temperatur, die am Thermostat eingestellt ist.",
         "menu_options": {
           "room": "Name, Fühler & Ventil",
@@ -402,7 +402,9 @@
       "radiator_device": "Wähle einen Heizkörperthermostat für dieses Profil.",
       "actuator_conflict": "Schalte zuerst diese Thermostate aus, sie schalten noch ein Ventil: {detail}",
       "invalid_days": "Wähle mindestens einen Tag.",
-      "slots_or_schedule": "Verwende entweder einen HA-Wochenplan oder Zeitfenster."
+      "slots_or_schedule": "Verwende entweder einen HA-Wochenplan oder Zeitfenster.",
+      "active_bindings": "Die Anlage regelt aktiv, deshalb muss alles zugeordnet und vorhanden sein. Bitte prüfen: {problem}",
+      "active_conflict": "Die Anlage regelt aktiv. Schalte zuerst diese Thermostate aus, sie schalten noch ein Ventil: {problem}"
     },
     "abort": {
       "no_legacy": "Kein Thermostat gefunden, der ein Ventil schaltet.",

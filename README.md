@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.8.2.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.8.3.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -26,7 +26,7 @@ Der Dialog **Konfigurieren** hat vier Einträge:
 | Betriebsart | Beobachten oder aktiv regeln. |
 | Übersicht fürs Dashboard | Fertige Dashboard-Vorlage für deine Anlage (siehe [Übersicht im Dashboard](#übersicht-im-dashboard)). |
 
-Neue Räume, Ventile, Pumpen und Heizkreise lassen sich nur im Beobachtungsmodus ändern. Im aktiven Betrieb zeigt der Dialog die Temperaturen und Regeln der Räume sowie die Nachtabsenkung. Selten benötigte Felder sind in jedem Formular eingeklappt.
+Alle Einträge gibt es in beiden Betriebsarten. Regelt die Anlage aktiv, wirkt eine Änderung sofort: Nach dem Speichern lädt HeizkreisPilot neu und regelt mit dem neuen Stand weiter. Ändert sich dabei, was gelesen oder geschaltet wird (Fühler, Ventil, Pumpe, Heizkreis-Zuordnung), gelten dieselben Prüfungen wie bei der Übergabe: Alle Entitäten müssen vorhanden sein, und kein alter Thermostat darf noch ein Ventil schalten. Sonst lehnt der Dialog die Änderung mit einem Hinweis ab. Ein neuer Fühler oder ein neues Ventil setzt das gelernte Wärmemodell des Raums zurück. Selten benötigte Felder sind in jedem Formular eingeklappt.
 
 ## Raumtemperaturen und Anwesenheit
 
@@ -36,7 +36,7 @@ Trage die Temperatur in °C ein. Ein leeres Personenfeld ergibt eine konstante T
 
 Unter **Erweitert → Vorhandener HA-Zeitplan** kannst du den Thermostat einer bestehenden Automation als Sollwertquelle auswählen. Bei identischer Quelle und Ziel zeigt HeizkreisPilot den laufenden Sollwert an. Bei verschiedenen Thermostaten übernimmt das Profil im aktiven Betrieb den Sollwert vom alten auf den neuen Thermostat, wenn beide einen Heizbetrieb melden. Damit können Zeitpläne, Szenen, manuelle Vorgaben und Boost-Timer weiterhin in der bestehenden Automation gepflegt werden. Eine reine Istwert-Verbindung vom Raumfühler zum Heizkörper bleibt sinnvoll.
 
-Über **Räume → Profile aus Datei importieren** lassen sich im Beobachtungsmodus mehrere Raumprofile zum vorhandenen Eintrag hinzufügen. Bereits gespeicherte abweichende Profile werden beim Import gemeldet.
+Über **Räume → Profile aus Datei importieren** lassen sich mehrere Raumprofile zum vorhandenen Eintrag hinzufügen. Bereits gespeicherte abweichende Profile werden beim Import gemeldet.
 
 Jedes Profil zeigt den berechneten Sollwert als Sensor sowie die Phase in seinen Attributen. Im Beobachtungsmodus werden ausschließlich Vorschläge berechnet. Aktive Profile setzen den Sollwert am Thermostat in den Betriebsarten Heizen oder Automatik und respektieren Aus. Der Thermostat regelt sein eigenes Ventil weiter. Externe Raumfühler-Kopplungen kannst du weiterverwenden. Vor Aktivierung sollten konkurrierende Zeitpläne für denselben Sollwert abgestimmt sein. Manuelle Sollwertänderungen am Thermostat werden im aktiven Profil wieder angeglichen, außer du hältst sie mit **Änderung am Thermostat halten** eine Zeit lang fest. Der Heizkörper fordert keine Pumpe an.
 
