@@ -5,7 +5,7 @@ import shutil
 from homeassistant.const import Platform
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .layout import DOMAIN
-from .runtime import DATA_DIR, Runtime
+from .runtime import DATA_DIR, Runtime, room_thermostats
 
 PLATFORMS = (Platform.CLIMATE, Platform.SENSOR)
 _LOGGER = logging.getLogger(__name__)
@@ -13,8 +13,10 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass, entry):
     runtime = entry.runtime_data = Runtime(hass, entry)
-    _prune_removed(hass, entry, runtime.profile)
+    _prune_entities(hass, entry, runtime.profile)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    # After the platforms: profile sensors may have moved to their room's device.
+    _prune_devices(hass, entry, runtime.profile)
     try:
         await runtime.start()
     except Exception:
@@ -25,14 +27,17 @@ async def async_setup_entry(hass, entry):
     return True
 
 
-def _prune_removed(hass, entry, profile):
-    """Drop only this entry's entities and devices removed in the installation editor."""
-    devices = {f"{entry.entry_id}_room_{key}" for key in profile["rooms"]}
-    devices.update(f"{entry.entry_id}_pump_{key}" for key in profile["pumps"])
-    devices.update(
-        f"{entry.entry_id}_comfort_{key}" for key in profile.get("comfort", {})
-    )
-    expected = {key + "_status" for key in devices}
+def _prune_entities(hass, entry, profile):
+    """Drop only this entry's entities removed in the installation editor."""
+    expected = {
+        f"{entry.entry_id}_{kind}_{key}_status"
+        for kind, group in (
+            ("room", "rooms"),
+            ("pump", "pumps"),
+            ("comfort", "comfort"),
+        )
+        for key in profile.get(group, {})
+    }
     for key, rule in profile.get("comfort", {}).items():
         uid = f"{entry.entry_id}_comfort_{key}"
         expected.add(uid + "_phase")
@@ -51,10 +56,31 @@ def _prune_removed(hass, entry, profile):
     for row in er.async_entries_for_config_entry(entities, entry.entry_id):
         if row.platform == DOMAIN and row.unique_id not in expected:
             entities.async_remove(row.entity_id)
+
+
+def _prune_devices(hass, entry, profile):
+    """Drop this entry's devices that no longer carry an entity.
+
+    Removing a device removes its entities, so one that still has any stays."""
+    rooms = room_thermostats(hass, entry, profile)
+    devices = {f"{entry.entry_id}_room_{key}" for key in profile["rooms"]}
+    devices.update(f"{entry.entry_id}_pump_{key}" for key in profile["pumps"])
+    devices.update(
+        f"{entry.entry_id}_comfort_{key}"
+        for key, rule in profile.get("comfort", {}).items()
+        if rule["target"] not in rooms
+    )
+    entities = er.async_get(hass)
     registry = dr.async_get(hass)
     for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
         owned = {key for domain, key in device.identifiers if domain == DOMAIN}
-        if owned and not owned.intersection(devices):
+        if (
+            owned
+            and not owned.intersection(devices)
+            and not er.async_entries_for_device(
+                entities, device.id, include_disabled_entities=True
+            )
+        ):
             registry.async_update_device(
                 device.id, remove_config_entry_id=entry.entry_id
             )

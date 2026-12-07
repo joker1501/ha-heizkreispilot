@@ -23,9 +23,8 @@
       "init": {
         "title": "Set up HeizkreisPilot",
         "menu_options": {
-          "plant_menu": "Installation: rooms, circuits & pumps",
-          "comfort_menu": "Room temperatures & time windows",
-          "environment": "Heating: night setback & sensors",
+          "rooms": "Rooms",
+          "heating": "Heating: night setback, pump & circuits",
           "operation": "Operating mode: observe or control"
         }
       },
@@ -62,27 +61,30 @@
       },
       "circuit": {
         "title": "Heating circuit",
-        "description": "Set how many valves may be energised simultaneously on this manifold.",
+        "description": "Set how many valves may be energised simultaneously on this manifold. It can be removed once no room and no pump is assigned.",
         "data": {
           "name": "Name",
-          "limit": "Maximum simultaneous valves"
+          "limit": "Maximum simultaneous valves",
+          "remove": "Remove this entry"
         }
       },
       "room": {
         "title": "Room",
-        "description": "Four entries are enough: name, heating circuit, room sensor and valve. Without an existing thermostat HeizkreisPilot creates its own.",
+        "description": "Name, room sensor and valve are enough. HeizkreisPilot creates a thermostat for the room.",
         "data": {
           "name": "Name",
           "circuit": "Circuit",
           "sensor": "Room temperature sensor",
           "valve": "Valve (on = opens)",
-          "source": "Existing thermostat as setpoint source (optional)"
+          "setpoint": "Temperature (°C)",
+          "limit": "Valves that may be open at once on the manifold"
         },
         "sections": {
           "advanced": {
             "name": "Advanced",
             "description": "The defaults suit common thermal actuators.",
             "data": {
+              "source": "Existing thermostat as setpoint source (optional)",
               "driver": "Valve driver",
               "delay": "Valve opening time in seconds",
               "band": "Switch-off limit above setpoint in °C",
@@ -92,21 +94,15 @@
             },
             "data_description": {
               "lookahead": "Heats in time for an expected rise and saves heat before a setback.",
-              "extend": "Far below the setpoint the valve stays open anyway while no other room waits at the manifold."
+              "extend": "Far below the setpoint the valve stays open anyway while no other room waits at the manifold.",
+              "source": "Only if another thermostat should provide the setpoint."
             }
           }
         }
       },
-      "pump_type": {
-        "title": "Pump type",
-        "description": "Choose on/off for a relay or Δp for a pump with an adjustable head setpoint in metres.",
-        "data": {
-          "kind": "Pump type"
-        }
-      },
       "pump": {
         "title": "Pump",
-        "description": "Select the circuits served. A relay pump starts after the first valve opens and stops when no valve is reported open.",
+        "description": "A relay pump starts after the first valve opens and stops when no valve is reported open. Without a choice the pump serves all circuits.",
         "data": {
           "name": "Name",
           "circuits": "Served circuits",
@@ -114,7 +110,8 @@
           "mode": "Operating mode entity",
           "control": "Control mode entity",
           "mode_value": "Allowed operating mode (exact HA state)",
-          "control_value": "Allowed control mode (exact HA state)"
+          "control_value": "Allowed control mode (exact HA state)",
+          "remove": "Remove this entry"
         },
         "sections": {
           "head": {
@@ -150,38 +147,16 @@
           }
         }
       },
-      "edit": {
-        "title": "Edit binding",
-        "data": {
-          "item": "Item"
-        }
-      },
-      "remove": {
-        "title": "Remove binding",
-        "description": "Move or remove room and pump assignments before deleting a circuit.",
-        "data": {
-          "item": "Item",
-          "confirm": "Remove item"
-        }
-      },
-      "comfort_menu": {
-        "title": "Room temperatures & time windows",
-        "menu_options": {
-          "comfort_pick": "Edit profile",
-          "comfort_add": "Create new profile",
-          "comfort_import": "Import profiles"
-        }
-      },
       "comfort_confirm": {
-        "title": "Remove profile",
-        "description": "Remove profile {detail}?",
+        "title": "Remove rules",
+        "description": "Remove the temperature rules of {detail}? A room keeps its thermostat with the value set there.",
         "data": {
           "confirm": "Confirm removal"
         }
       },
       "comfort": {
         "title": "Temperatures & presence",
-        "description": "Leave the people field empty for a constant temperature. With several people one person at home is enough. Create one profile per heating system in the same room.",
+        "description": "Leave the people field empty for a constant temperature. With several people one person at home is enough.",
         "data": {
           "name": "Profile name",
           "target": "Thermostat to control",
@@ -209,18 +184,9 @@
         }
       },
       "comfort_rules": {
-        "title": "Windows, boost & further rules",
-        "description": "{detail} · Fill in only what you need. Priority: window, boost, manual, change at the thermostat, absence, device, schedule or time windows.",
+        "title": "Windows & boost",
+        "description": "{detail} · Fill in only what you need. A window takes priority over boost, both over all other rules.",
         "sections": {
-          "presence": {
-            "name": "Presence & guests",
-            "data": {
-              "home_signal": "Shared home signal",
-              "away": "Away (°C)",
-              "delay": "Delay before lowering (minutes)",
-              "guest": "Guest mode signal"
-            }
-          },
           "windows": {
             "name": "Windows",
             "data": {
@@ -235,31 +201,6 @@
               "boost": "Boost trigger (off → on)",
               "boost_temp": "Boost temperature (°C)",
               "boost_minutes": "Boost duration (minutes)"
-            }
-          },
-          "device": {
-            "name": "Device comfort",
-            "description": "Times as HH:MM; without times the signal applies all day.",
-            "data": {
-              "device": "Device or comfort signal",
-              "device_temp": "Comfort temperature while the device is on (°C)",
-              "device_start": "Comfort from (HH:MM)",
-              "device_end": "Comfort until (HH:MM)"
-            }
-          },
-          "schedule": {
-            "name": "HA schedule",
-            "description": "Alternative to the time windows of the profile.",
-            "data": {
-              "schedule": "HA schedule",
-              "scheduled": "Temperature while the schedule is active (°C)"
-            }
-          },
-          "manual": {
-            "name": "Manual mode",
-            "data": {
-              "manual": "Switch for manual setpoint",
-              "manual_value": "Number helper for manual setpoint (°C)"
             }
           },
           "override": {
@@ -337,7 +278,8 @@
           "circuit": "Circuit",
           "sensor": "Room temperature sensor",
           "valve": "Valve (on = opens)",
-          "setpoint": "Setpoint (°C)"
+          "setpoint": "Temperature (°C)",
+          "limit": "Valves that may be open at once on the manifold"
         },
         "sections": {
           "advanced": {
@@ -358,33 +300,76 @@
           }
         }
       },
-      "plant_menu": {
-        "title": "Installation",
-        "description": "Add a heating circuit (manifold) first, then the rooms and, if needed, the pump.",
-        "menu_options": {
-          "room": "Add room",
-          "circuit": "Add heating circuit",
-          "pump_type": "Add pump",
-          "migrate": "Take a room over from an old thermostat",
-          "edit": "Edit entry",
-          "remove": "Remove entry"
-        }
+      "rooms": {
+        "title": "Rooms",
+        "description": "Choose a room to set it up, or add a new one. New rooms and changed valves are available in observation mode only."
       },
-      "comfort_pick": {
-        "title": "Choose profile",
-        "data": {
-          "item": "Room and thermostat"
-        }
-      },
-      "comfort_profile": {
-        "title": "Profile · {name}",
-        "description": "{detail}\n\nChoose what to change. Every change is saved at once.",
+      "room_menu": {
+        "title": "{name}",
+        "description": "{detail}\n\nChoose what to change. Every change is saved at once. Without rules the temperature set at the thermostat applies.",
         "menu_options": {
-          "comfort": "Temperatures & presence",
+          "room": "Name, sensor & valve",
+          "comfort": "Temperature & presence",
           "comfort_slots_open": "Time windows (weekly plan)",
-          "comfort_rules": "Windows, boost & further rules",
+          "comfort_rules": "Windows & boost",
+          "comfort_more": "Further rules (rarely needed)",
           "comfort_radiator": "Control radiator by room sensor",
-          "comfort_confirm": "Remove profile"
+          "comfort_reset": "Delete rules (thermostat only)",
+          "comfort_confirm": "Remove",
+          "room_remove": "Remove room"
+        }
+      },
+      "heating": {
+        "title": "Heating",
+        "description": "The night setback applies to all floor rooms. A pump serves one or more heating circuits."
+      },
+      "room_remove": {
+        "title": "Remove room",
+        "description": "Remove room {detail} with its thermostat, rules and learned model from the installation?",
+        "data": {
+          "confirm": "Confirm removal"
+        }
+      },
+      "comfort_more": {
+        "title": "Further rules",
+        "description": "{detail} · Fill in only what you need. Priority after window and boost: manual, change at the thermostat, absence, device, schedule or time windows.",
+        "sections": {
+          "presence": {
+            "name": "Presence & guests",
+            "data": {
+              "home_signal": "Shared home signal",
+              "away": "Away (°C)",
+              "delay": "Delay before lowering (minutes)",
+              "guest": "Guest mode signal"
+            },
+            "description": "Guest mode: while the signal is on, the home value applies even if nobody is reported at home."
+          },
+          "device": {
+            "name": "Device comfort",
+            "description": "Times as HH:MM; without times the signal applies all day.",
+            "data": {
+              "device": "Device or comfort signal",
+              "device_temp": "Comfort temperature while the device is on (°C)",
+              "device_start": "Comfort from (HH:MM)",
+              "device_end": "Comfort until (HH:MM)"
+            }
+          },
+          "schedule": {
+            "name": "HA schedule",
+            "description": "Alternative to the time windows of the profile.",
+            "data": {
+              "schedule": "HA schedule",
+              "scheduled": "Temperature while the schedule is active (°C)"
+            }
+          },
+          "manual": {
+            "name": "Manual mode",
+            "data": {
+              "manual": "Switch for manual setpoint",
+              "manual_value": "Number helper for manual setpoint (°C)"
+            },
+            "description": "A switch in Home Assistant sets the room to a fixed temperature given by a number helper. While the switch is on, time windows and absence do not apply."
+          }
         }
       }
     },
@@ -412,7 +397,7 @@
     },
     "abort": {
       "no_legacy": "No thermostat found that switches a valve.",
-      "slots_or_schedule": "Time windows were not saved: the profile uses an HA schedule. Remove it under Windows, boost & further rules first.",
+      "slots_or_schedule": "Time windows not saved: an HA schedule is set. Remove it first under Further rules.",
       "conflicting_profile": "Time windows were not saved: a profile with an external source cannot have its own rules.",
       "invalid_profile": "Time windows were not saved: invalid profile."
     }

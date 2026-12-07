@@ -1,7 +1,7 @@
 {
   "domain": "heizkreispilot",
   "name": "HeizkreisPilot",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "config_flow": true,
   "codeowners": [
     "@joker1501"

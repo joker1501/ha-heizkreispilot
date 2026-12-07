@@ -9,7 +9,7 @@ import time
 
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, UnitOfTemperature
 from homeassistant.core import callback
-from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import entity_registry as er, issue_registry as ir
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import (
     async_track_state_change_event,
@@ -37,6 +37,22 @@ def celsius(value, unit):
         return converted if math.isfinite(converted) else None
     except (TypeError, ValueError):
         return None
+
+
+def room_thermostats(hass, entry, profile):
+    """Room by the thermostat that carries its setpoint.
+
+    A profile for that thermostat belongs to the room: the dialog shows both
+    together, and the profile sensors sit on the room's device."""
+    registry = er.async_get(hass)
+    found = {}
+    for key, room in profile["rooms"].items():
+        target = room.get("source") or registry.async_get_entity_id(
+            "climate", DOMAIN, f"{entry.entry_id}_room_{key}_climate"
+        )
+        if target:
+            found[target] = key
+    return found
 
 
 class Lane:

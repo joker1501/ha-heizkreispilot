@@ -10,7 +10,11 @@ import tempfile
 
 from homeassistant import bootstrap, runner
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.helpers import entity_registry as er, issue_registry as ir
+from homeassistant.helpers import (
+    device_registry as dr,
+    entity_registry as er,
+    issue_registry as ir,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DOMAIN = "heizkreispilot"
@@ -42,6 +46,7 @@ async def run(folder):
         assert not hass.config.recovery_mode
         hass.states.async_set("sensor.test_room", "18.0", {"unit_of_measurement": "°C"})
         hass.states.async_set("switch.test_valve", "off")
+        hass.states.async_set("switch.test_pump", "off")
         flow = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": "user"}
         )
@@ -63,38 +68,102 @@ async def run(folder):
                 flow = await configure(flow["flow_id"], {"next_step_id": step})
             return flow
 
-        async def edit(steps, values):
+        async def edit(steps, values, step=None):
             form = await open_step(*steps)
-            assert form["step_id"] == steps[-1], form
+            assert form["step_id"] == (step or steps[-1]), form
             done = await configure(form["flow_id"], values)
             assert done["type"] == "create_entry", done
             await hass.async_block_till_done()
             assert entry.state == ConfigEntryState.LOADED
 
-        # A new installation offers the circuit first, then everything else.
-        menu = await open_step("plant_menu")
-        assert menu["menu_options"] == ["circuit"], menu
-        await edit(("plant_menu", "circuit"), {"name": "Manifold", "limit": 2})
-        form = await open_step("plant_menu", "room")
+        # Three entries; a new installation offers what can be added.
+        menu = await hass.config_entries.options.async_init(entry.entry_id)
+        assert menu["menu_options"] == ["rooms", "heating", "operation"], menu
+        menu = await open_step("rooms")
+        assert list(menu["menu_options"]) == [
+            "room_add",
+            "radiator_add",
+            "migrate",
+            "comfort_import",
+        ], menu
+        # The first room brings its manifold along and needs no circuit choice.
+        form = await open_step("rooms", "room_add")
+        fields = [str(key) for key in form["data_schema"].schema]
+        assert fields == ["name", "sensor", "valve", "setpoint", "limit", "advanced"]
         advanced = form["data_schema"].schema["advanced"]
         assert advanced.options == {"collapsed": True}, advanced.options
         # Folded settings keep their defaults; the driver follows the valve entity.
         await edit(
-            ("plant_menu", "room"),
+            ("rooms", "room_add"),
             dict(
                 name="Test room",
-                circuit="1",
                 sensor="sensor.test_room",
                 valve="switch.test_valve",
+                setpoint=20.5,
+                limit=2,
                 advanced={},
             ),
+            "room",
         )
-        room = next(iter(entry.options["profile"]["rooms"].values()))
+        profile = entry.options["profile"]
+        assert profile["circuits"] == {"1": {"name": "Circuit 1", "limit": 2}}, profile
+        room_key, room = next(iter(profile["rooms"].items()))
         assert room["driver"] == "switch" and room["lookahead"] is True, room
         assert (room["delay"], room["band"], room["max_duty"]) == (180, 0.25, 0.9)
+        assert (room["circuit"], room["setpoint"]) == ("1", 20.5), room
+        # Pumps and circuits sit in one menu; one circuit needs no choice either.
+        menu = await open_step("heating")
+        assert list(menu["menu_options"]) == [
+            "environment",
+            "pump_relay",
+            "pump_pressure",
+            "open_circuit_1",
+            "circuit_add",
+        ], menu
+        await edit(
+            ("heating", "pump_relay"),
+            {"name": "Pump", "entity": "switch.test_pump", "advanced": {}},
+            "pump",
+        )
+        pump_key, pump = next(iter(entry.options["profile"]["pumps"].items()))
+        assert (pump["kind"], pump["circuits"], pump["delay"]) == ("relay", ["1"], 180)
+        form = await open_step("heating", "open_circuit_1")
+        done = await configure(
+            form["flow_id"], {"name": "Circuit 1", "limit": 2, "remove": True}
+        )
+        assert done["errors"] == {"base": "in_use"}, done
+        await edit(
+            ("heating", "open_pump_" + pump_key),
+            {
+                "name": "Pump",
+                "entity": "switch.test_pump",
+                "advanced": {},
+                "remove": True,
+            },
+            "pump",
+        )
+        assert entry.options["profile"]["pumps"] == {}
+        # With a second circuit rooms and pumps ask for it; a pump serves all.
+        await edit(
+            ("heating", "circuit_add"), {"name": "Upstairs", "limit": 1}, "circuit"
+        )
+        menu = await open_step("rooms")
+        assert menu["menu_options"]["open_room_" + room_key] == "Test room · Circuit 1"
+        form = await open_step("rooms", "room_add")
+        fields = [str(key) for key in form["data_schema"].schema]
+        assert "circuit" in fields and "limit" not in fields, fields
+        form = await open_step("heating", "pump_relay")
+        served = next(key for key in form["data_schema"].schema if key == "circuits")
+        assert served.description == {"suggested_value": ["1", "2"]}, served.description
+        await edit(
+            ("heating", "open_circuit_2"),
+            {"name": "Upstairs", "limit": 1, "remove": True},
+            "circuit",
+        )
+        assert list(entry.options["profile"]["circuits"]) == ["1"]
         # The night setback of the heat source is one entry for all floor rooms.
         await edit(
-            ("environment",),
+            ("heating", "environment"),
             {
                 "setback": {
                     "setback_delta": 1,
@@ -112,7 +181,9 @@ async def run(folder):
         registry = er.async_get(hass)
         entries = er.async_entries_for_config_entry(registry, entry.entry_id)
         thermostat = next(row.entity_id for row in entries if row.domain == "climate")
-        assert hass.states.get(thermostat).state == "off"
+        # The temperature of the dialog is the first setpoint.
+        state = hass.states.get(thermostat)
+        assert state.state == "heat" and state.attributes["temperature"] == 20.5, state
         await hass.services.async_call(
             "climate",
             "set_temperature",
@@ -131,51 +202,73 @@ async def run(folder):
             hass.states.get("switch.test_valve").state == "off"
             and not entry.runtime_data.active
         )
-        flow = await open_step("comfort_menu", "comfort_add")
-        assert flow["step_id"] == "comfort", flow
-        result = await configure(
-            flow["flow_id"],
-            {
-                "name": "Test comfort",
-                "target": thermostat,
-                "home": 22.5,
-                "advanced": {},
-            },
-        )
+        # A room is set up from its own menu; the first rule creates its profile.
+        room_steps = ("rooms", "open_room_" + room_key)
+        flow = await open_step(*room_steps)
+        assert flow["type"] == "menu" and flow["step_id"] == "room_menu", flow
+        assert flow["menu_options"] == [
+            "room",
+            "comfort",
+            "comfort_slots_open",
+            "comfort_rules",
+            "comfort_more",
+            "room_remove",
+        ], flow
+        assert flow["description_placeholders"]["name"] == "Test room", flow
+        flow = await configure(flow["flow_id"], {"next_step_id": "comfort"})
+        assert [str(key) for key in flow["data_schema"].schema] == [
+            "home",
+            "people",
+            "away",
+            "delay",
+            "advanced",
+        ], flow
+        result = await configure(flow["flow_id"], {"home": 22.5, "advanced": {}})
         assert result["type"] == "create_entry", result
         await hass.async_block_till_done()
+        rule = next(iter(entry.options["profile"]["comfort"].values()))
+        assert (rule["name"], rule["target"]) == ("Test room", thermostat), rule
         await entry.runtime_data.comfort.update(None)
         reports = list(entry.runtime_data.reports.values())
         assert any(report.get("target_celsius") == 22.5 for report in reports)
         assert hass.states.get(thermostat).attributes["temperature"] == 21
-        # A single profile opens directly; an own thermostat has no radiator step.
-        flow = await open_step("comfort_menu", "comfort_pick")
-        assert flow["type"] == "menu" and flow["step_id"] == "comfort_profile", flow
-        assert flow["menu_options"] == [
-            "comfort",
-            "comfort_slots_open",
-            "comfort_rules",
-            "comfort_confirm",
-        ], flow
-        flow = await configure(flow["flow_id"], {"next_step_id": "comfort_rules"})
-        assert flow["step_id"] == "comfort_rules", flow
-        sections = {
-            key: {}
-            for key in (
-                "presence",
-                "windows",
-                "boost",
-                "device",
-                "schedule",
-                "manual",
-                "override",
-            )
-        }
-        result = await configure(
-            flow["flow_id"],
+        # Room and profile are one device.
+        devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        assert [device.name for device in devices] == ["Test room"], devices
+        # An installation from before that: the sensors return to the room.
+        profile_key = next(iter(entry.options["profile"]["comfort"]))
+        former = dr.async_get(hass).async_get_or_create(
+            config_entry_id=entry.entry_id,
+            identifiers={(DOMAIN, f"{entry.entry_id}_comfort_{profile_key}")},
+            name="Test room",
+        )
+        moved = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_comfort_{profile_key}_phase"
+        )
+        registry.async_update_entity(moved, device_id=former.id)
+        await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        assert [device.name for device in devices] == ["Test room"], devices
+        assert registry.async_get(moved).device_id == devices[0].id
+        assert registry.async_get(moved).entity_id == moved
+        flow = await open_step(*room_steps)
+        assert "comfort_reset" in flow["menu_options"], flow
+        # The two rule dialogs leave each other's rules alone.
+        await edit(
+            (*room_steps, "comfort_more"),
             {
-                **sections,
+                "presence": {},
+                "schedule": {},
+                "manual": {},
                 "device": {"device": "input_boolean.cinema", "device_temp": 24.5},
+            },
+        )
+        sections = {"windows": {}, "boost": {}, "override": {}}
+        await edit(
+            (*room_steps, "comfort_rules"),
+            {
+                "override": {},
                 "boost": {
                     "boost": "switch.fan",
                     "boost_temp": 26,
@@ -188,8 +281,8 @@ async def run(folder):
                 },
             },
         )
-        assert result["type"] == "create_entry", result
-        await hass.async_block_till_done()
+        rule = next(iter(entry.options["profile"]["comfort"].values()))
+        assert rule["device_temp"] == 24.5 and rule["boost_temp"] == 26, rule
         hass.states.async_set("input_boolean.cinema", "on")
         hass.states.async_set("switch.fan", "off")
         hass.states.async_set("switch.fan", "on")
@@ -217,7 +310,8 @@ async def run(folder):
                 "current_temperature": 18,
             },
         )
-        flow = await open_step("comfort_menu", "comfort_add")
+        flow = await open_step("rooms", "radiator_add")
+        assert flow["step_id"] == "comfort", flow
         result = await configure(
             flow["flow_id"],
             {
@@ -236,10 +330,9 @@ async def run(folder):
         )
 
         async def open_profile(step):
-            """Two profiles: choose one, then the part to change."""
-            flow = await open_step("comfort_menu", "comfort_pick")
-            flow = await configure(flow["flow_id"], {"item": radiator_key})
-            assert flow["step_id"] == "comfort_profile", flow
+            """A radiator thermostat has its own entry beside the rooms."""
+            flow = await open_step("rooms", "open_profile_" + radiator_key)
+            assert flow["step_id"] == "room_menu", flow
             assert "comfort_radiator" in flow["menu_options"], flow
             return await configure(flow["flow_id"], {"next_step_id": step})
 
@@ -377,7 +470,7 @@ async def run(folder):
         assert (
             "climate.thermostat_ki_test" in flow["description_placeholders"]["detail"]
         )
-        flow = await open_step("plant_menu", "migrate")
+        flow = await open_step("rooms", "migrate")
         flow = await configure(flow["flow_id"], {"item": "climate.thermostat_ki_test"})
         assert flow["step_id"] == "migrate_room", flow
         values = suggested(flow["data_schema"])
@@ -405,6 +498,12 @@ async def run(folder):
         assert report["active"] is False and report["reports"]
         store = Path(hass.config.path("heizkreispilot_data"))
         assert (store / entry.entry_id / "delays.json").exists()
+        # Removing a room takes its rules and its device along.
+        await edit((*room_steps, "room_remove"), {"confirm": True})
+        profile = entry.options["profile"]
+        assert profile["rooms"] == {} and list(profile["comfort"]) == [radiator_key]
+        devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+        assert [device.name for device in devices] == ["Test radiator"], devices
         assert (await hass.config_entries.async_remove(entry.entry_id))[
             "require_restart"
         ] is False

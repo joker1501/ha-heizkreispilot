@@ -23,9 +23,8 @@
       "init": {
         "title": "HeizkreisPilot einrichten",
         "menu_options": {
-          "plant_menu": "Anlage: Räume, Heizkreise & Pumpen",
-          "comfort_menu": "Raumtemperaturen & Zeitfenster",
-          "environment": "Heizung: Nachtabsenkung & Sensoren",
+          "rooms": "Räume",
+          "heating": "Heizung: Nachtabsenkung, Pumpe & Heizkreise",
           "operation": "Betriebsart: Beobachten oder aktiv regeln"
         }
       },
@@ -62,27 +61,30 @@
       },
       "circuit": {
         "title": "Heizkreis",
-        "description": "Lege fest, wie viele Ventile an diesem Verteiler gleichzeitig eingeschaltet sein dürfen.",
+        "description": "Lege fest, wie viele Ventile an diesem Verteiler gleichzeitig eingeschaltet sein dürfen. Entfernen geht, sobald kein Raum und keine Pumpe mehr zugeordnet ist.",
         "data": {
           "name": "Name",
-          "limit": "Maximal gleichzeitig aktive Ventile"
+          "limit": "Maximal gleichzeitig aktive Ventile",
+          "remove": "Diesen Eintrag entfernen"
         }
       },
       "room": {
         "title": "Raum",
-        "description": "Vier Angaben genügen: Name, Heizkreis, Raumfühler und Ventil. Ohne vorhandenen Thermostat legt HeizkreisPilot einen eigenen an.",
+        "description": "Name, Raumfühler und Ventil genügen. HeizkreisPilot legt dazu einen Thermostat an.",
         "data": {
           "name": "Name",
           "circuit": "Heizkreis",
           "sensor": "Raumtemperatursensor",
           "valve": "Ventil (Ein = öffnet)",
-          "source": "Vorhandener Thermostat als Sollwertquelle (optional)"
+          "setpoint": "Temperatur (°C)",
+          "limit": "Ventile, die am Verteiler gleichzeitig offen sein dürfen"
         },
         "sections": {
           "advanced": {
             "name": "Erweitert",
             "description": "Die Voreinstellungen passen für übliche thermische Stellantriebe.",
             "data": {
+              "source": "Vorhandener Thermostat als Sollwertquelle (optional)",
               "driver": "Ventilansteuerung",
               "delay": "Ventilöffnungszeit in Sekunden",
               "band": "Abschaltgrenze über Soll in °C",
@@ -92,21 +94,15 @@
             },
             "data_description": {
               "lookahead": "Heizt rechtzeitig vor einem erwarteten Anstieg vor und spart Wärme vor einer Absenkung.",
-              "extend": "Bei großem Rückstand bleibt das Ventil ohnehin offen, solange kein anderer Raum am Verteiler wartet."
+              "extend": "Bei großem Rückstand bleibt das Ventil ohnehin offen, solange kein anderer Raum am Verteiler wartet.",
+              "source": "Nur wenn ein anderer Thermostat den Sollwert vorgeben soll."
             }
           }
         }
       },
-      "pump_type": {
-        "title": "Pumpentyp",
-        "description": "Wähle Ein/Aus für ein Relais oder Δp für eine Pumpe mit einstellbarer Soll-Förderhöhe in Metern.",
-        "data": {
-          "kind": "Pumpentyp"
-        }
-      },
       "pump": {
         "title": "Pumpe",
-        "description": "Wähle die versorgten Heizkreise. Eine Relaispumpe startet nach der Öffnungszeit des ersten Ventils und stoppt, wenn kein Ventil mehr offen gemeldet ist.",
+        "description": "Eine Relaispumpe startet nach der Öffnungszeit des ersten Ventils und stoppt, wenn kein Ventil mehr offen gemeldet ist. Ohne Auswahl versorgt die Pumpe alle Heizkreise.",
         "data": {
           "name": "Name",
           "circuits": "Versorgte Heizkreise",
@@ -114,7 +110,8 @@
           "mode": "Sensor für Betriebsart",
           "control": "Sensor für Regelungsart",
           "mode_value": "Erlaubte Betriebsart (genauer HA-Zustand)",
-          "control_value": "Erlaubte Regelungsart (genauer HA-Zustand)"
+          "control_value": "Erlaubte Regelungsart (genauer HA-Zustand)",
+          "remove": "Diesen Eintrag entfernen"
         },
         "sections": {
           "head": {
@@ -150,38 +147,16 @@
           }
         }
       },
-      "edit": {
-        "title": "Zuordnung bearbeiten",
-        "data": {
-          "item": "Eintrag"
-        }
-      },
-      "remove": {
-        "title": "Zuordnung entfernen",
-        "description": "Ein Heizkreis kann entfernt werden, sobald seine Räume und Pumpenzuordnungen entfernt oder umgezogen sind.",
-        "data": {
-          "item": "Eintrag",
-          "confirm": "Eintrag entfernen"
-        }
-      },
-      "comfort_menu": {
-        "title": "Raumtemperaturen & Zeitfenster",
-        "menu_options": {
-          "comfort_pick": "Profil bearbeiten",
-          "comfort_add": "Neues Profil anlegen",
-          "comfort_import": "Profile importieren"
-        }
-      },
       "comfort_confirm": {
-        "title": "Profil entfernen",
-        "description": "Profil {detail} entfernen?",
+        "title": "Regeln entfernen",
+        "description": "Temperaturregeln von {detail} entfernen? Ein Raum behält seinen Thermostat mit dem dort eingestellten Wert.",
         "data": {
           "confirm": "Entfernen bestätigen"
         }
       },
       "comfort": {
         "title": "Temperaturen & Anwesenheit",
-        "description": "Für gleichbleibende Temperatur das Personenfeld leer lassen. Bei mehreren Personen genügt eine anwesende Person. Für zwei Heizsysteme im selben Raum je ein Profil anlegen.",
+        "description": "Für gleichbleibende Temperatur das Personenfeld leer lassen. Bei mehreren Personen genügt eine anwesende Person.",
         "data": {
           "name": "Profilname",
           "target": "Zu regelnder Thermostat",
@@ -209,18 +184,9 @@
         }
       },
       "comfort_rules": {
-        "title": "Fenster, Boost & weitere Regeln",
-        "description": "{detail} · Fülle nur aus, was du brauchst. Rangfolge: Fenster, Boost, Handbetrieb, Änderung am Thermostat, Abwesenheit, Gerät, Wochenplan bzw. Zeitfenster.",
+        "title": "Fenster & Boost",
+        "description": "{detail} · Fülle nur aus, was du brauchst. Fenster hat Vorrang vor Boost, beide vor allen anderen Regeln.",
         "sections": {
-          "presence": {
-            "name": "Anwesenheit & Gäste",
-            "data": {
-              "home_signal": "Gemeinsames Zuhause-Signal",
-              "away": "Abwesend (°C)",
-              "delay": "Wartezeit vor Absenkung (Minuten)",
-              "guest": "Gastmodus-Signal"
-            }
-          },
           "windows": {
             "name": "Fenster",
             "data": {
@@ -235,31 +201,6 @@
               "boost": "Boost-Auslöser (Aus → Ein)",
               "boost_temp": "Boost-Temperatur (°C)",
               "boost_minutes": "Boost-Dauer (Minuten)"
-            }
-          },
-          "device": {
-            "name": "Gerätekomfort",
-            "description": "Uhrzeiten als HH:MM; ohne Uhrzeiten gilt das Signal ganztägig.",
-            "data": {
-              "device": "Gerät oder Komfortsignal",
-              "device_temp": "Komforttemperatur bei Gerät an (°C)",
-              "device_start": "Komfort ab (HH:MM)",
-              "device_end": "Komfort bis (HH:MM)"
-            }
-          },
-          "schedule": {
-            "name": "HA-Wochenplan",
-            "description": "Alternative zu den Zeitfenstern des Profils.",
-            "data": {
-              "schedule": "HA-Wochenplan",
-              "scheduled": "Temperatur bei aktivem Wochenplan (°C)"
-            }
-          },
-          "manual": {
-            "name": "Handbetrieb",
-            "data": {
-              "manual": "Schalter für Handsollwert",
-              "manual_value": "Zahlenhelfer für Handsollwert (°C)"
             }
           },
           "override": {
@@ -337,7 +278,8 @@
           "circuit": "Heizkreis",
           "sensor": "Raumtemperatursensor",
           "valve": "Ventil (Ein = öffnet)",
-          "setpoint": "Sollwert (°C)"
+          "setpoint": "Temperatur (°C)",
+          "limit": "Ventile, die am Verteiler gleichzeitig offen sein dürfen"
         },
         "sections": {
           "advanced": {
@@ -358,33 +300,76 @@
           }
         }
       },
-      "plant_menu": {
-        "title": "Anlage",
-        "description": "Lege zuerst einen Heizkreis (Verteiler) an, danach die Räume und bei Bedarf die Pumpe.",
-        "menu_options": {
-          "room": "Raum hinzufügen",
-          "circuit": "Heizkreis hinzufügen",
-          "pump_type": "Pumpe hinzufügen",
-          "migrate": "Raum vom alten Thermostat übernehmen",
-          "edit": "Eintrag bearbeiten",
-          "remove": "Eintrag entfernen"
-        }
+      "rooms": {
+        "title": "Räume",
+        "description": "Wähle einen Raum, um ihn einzustellen, oder lege einen neuen an. Neue Räume und geänderte Ventile gibt es nur im Beobachtungsmodus."
       },
-      "comfort_pick": {
-        "title": "Profil wählen",
-        "data": {
-          "item": "Raum und Thermostat"
-        }
-      },
-      "comfort_profile": {
-        "title": "Profil · {name}",
-        "description": "{detail}\n\nWähle, was du ändern möchtest. Jede Änderung wird sofort gespeichert.",
+      "room_menu": {
+        "title": "{name}",
+        "description": "{detail}\n\nWähle, was du ändern möchtest. Jede Änderung wird sofort gespeichert. Ohne Regeln gilt die Temperatur, die am Thermostat eingestellt ist.",
         "menu_options": {
-          "comfort": "Temperaturen & Anwesenheit",
+          "room": "Name, Fühler & Ventil",
+          "comfort": "Temperatur & Anwesenheit",
           "comfort_slots_open": "Zeitfenster (Wochenplan)",
-          "comfort_rules": "Fenster, Boost & weitere Regeln",
+          "comfort_rules": "Fenster & Boost",
+          "comfort_more": "Weitere Regeln (selten gebraucht)",
           "comfort_radiator": "Heizkörper nach Raumfühler regeln",
-          "comfort_confirm": "Profil entfernen"
+          "comfort_reset": "Regeln löschen (nur Thermostat)",
+          "comfort_confirm": "Entfernen",
+          "room_remove": "Raum entfernen"
+        }
+      },
+      "heating": {
+        "title": "Heizung",
+        "description": "Die Nachtabsenkung gilt für alle Fußbodenräume. Eine Pumpe versorgt einen oder mehrere Heizkreise."
+      },
+      "room_remove": {
+        "title": "Raum entfernen",
+        "description": "Raum {detail} mit Thermostat, Regeln und gelerntem Modell aus der Anlage entfernen?",
+        "data": {
+          "confirm": "Entfernen bestätigen"
+        }
+      },
+      "comfort_more": {
+        "title": "Weitere Regeln",
+        "description": "{detail} · Fülle nur aus, was du brauchst. Rangfolge nach Fenster und Boost: Handbetrieb, Änderung am Thermostat, Abwesenheit, Gerät, Wochenplan bzw. Zeitfenster.",
+        "sections": {
+          "presence": {
+            "name": "Anwesenheit & Gäste",
+            "data": {
+              "home_signal": "Gemeinsames Zuhause-Signal",
+              "away": "Abwesend (°C)",
+              "delay": "Wartezeit vor Absenkung (Minuten)",
+              "guest": "Gastmodus-Signal"
+            },
+            "description": "Gastmodus: Solange das Signal an ist, gilt der Zuhause-Wert, auch wenn niemand anwesend gemeldet ist."
+          },
+          "device": {
+            "name": "Gerätekomfort",
+            "description": "Uhrzeiten als HH:MM; ohne Uhrzeiten gilt das Signal ganztägig.",
+            "data": {
+              "device": "Gerät oder Komfortsignal",
+              "device_temp": "Komforttemperatur bei Gerät an (°C)",
+              "device_start": "Komfort ab (HH:MM)",
+              "device_end": "Komfort bis (HH:MM)"
+            }
+          },
+          "schedule": {
+            "name": "HA-Wochenplan",
+            "description": "Alternative zu den Zeitfenstern des Profils.",
+            "data": {
+              "schedule": "HA-Wochenplan",
+              "scheduled": "Temperatur bei aktivem Wochenplan (°C)"
+            }
+          },
+          "manual": {
+            "name": "Handbetrieb",
+            "data": {
+              "manual": "Schalter für Handsollwert",
+              "manual_value": "Zahlenhelfer für Handsollwert (°C)"
+            },
+            "description": "Ein Schalter in Home Assistant stellt den Raum auf eine feste Temperatur, die ein Zahlenhelfer vorgibt. Solange der Schalter an ist, gelten Zeitfenster und Abwesenheit nicht."
+          }
         }
       }
     },
@@ -412,7 +397,7 @@
     },
     "abort": {
       "no_legacy": "Kein Thermostat gefunden, der ein Ventil schaltet.",
-      "slots_or_schedule": "Zeitfenster nicht gespeichert: Das Profil nutzt einen HA-Wochenplan. Entferne ihn zuerst unter Fenster, Boost & weitere Regeln.",
+      "slots_or_schedule": "Zeitfenster nicht gespeichert: Es ist ein HA-Wochenplan eingetragen. Entferne ihn zuerst unter Weitere Regeln.",
       "conflicting_profile": "Zeitfenster nicht gespeichert: Ein Profil mit externer Sollwertquelle kann keine eigenen Regeln haben.",
       "invalid_profile": "Zeitfenster nicht gespeichert: ungültiges Profil."
     }
