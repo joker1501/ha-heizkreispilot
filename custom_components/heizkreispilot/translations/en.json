@@ -25,7 +25,8 @@
         "menu_options": {
           "rooms": "Rooms",
           "heating": "Heating: night setback, pump & circuits",
-          "operation": "Operating mode: observe or control"
+          "operation": "Operating mode: observe or control",
+          "dashboard": "Overview for a dashboard (template)"
         }
       },
       "operation": {
@@ -371,6 +372,14 @@
             "description": "A switch in Home Assistant sets the room to a fixed temperature given by a number helper. While the switch is on, time windows and absence do not apply."
           }
         }
+      },
+      "dashboard": {
+        "title": "Overview for a dashboard",
+        "description": "This template shows all rooms with current and target temperature, the control state, pump and faults. It matches your installation and uses built-in cards only.\n\n1. Select the whole text in the field and copy it.\n2. Settings → Dashboards → Add dashboard → New dashboard from scratch.\n3. Open the new dashboard, pencil at the top right → ⋮ → Raw configuration editor, replace everything and save.\n\nFetch the template here again after adding rooms or pumps.",
+        "data": {
+          "yaml": "Template"
+        },
+        "submit": "Done"
       }
     },
     "error": {
@@ -408,13 +417,13 @@
         "name": "Control decision",
         "state": {
           "starting": "Starting",
-          "stop": "Stop now",
+          "stop": "Off",
           "paused": "Paused",
-          "fallback": "Sensor fallback",
-          "heat": "Request heat",
-          "hold": "Continue pulse",
-          "extend": "Extend pulse",
-          "wait": "Wait"
+          "fallback": "Fallback without sensor",
+          "heat": "Starts heating",
+          "hold": "Heating",
+          "extend": "Heating through",
+          "wait": "Waiting"
         },
         "state_attributes": {
           "target": {
@@ -437,11 +446,18 @@
           },
           "reason": {
             "name": "Reason"
+          },
+          "next_change": {
+            "name": "Next change"
           }
         }
       },
       "pump_status": {
-        "name": "Pump target"
+        "name": "Pump target",
+        "state": {
+          "on": "On",
+          "off": "Off"
+        }
       },
       "comfort_target": {
         "name": "Profile target"
@@ -482,6 +498,17 @@
             "name": "Learned offset"
           }
         }
+      },
+      "setback": {
+        "name": "Night setback"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Fault"
+      },
+      "active": {
+        "name": "Active control"
       }
     }
   },

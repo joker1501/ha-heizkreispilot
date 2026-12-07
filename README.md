@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.7.1.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.8.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -17,13 +17,14 @@ In HACS unter **Benutzerdefinierte Repositories** dieses [GitHub-Repository](htt
 5. Trage unter **Heizung → Nachtabsenkung & Temperatursensoren** die Nachtabsenkung deiner Heizung ein (siehe [Nachtabsenkung und Vorausschau](#nachtabsenkung-und-vorausschau)) und ergänze bei Bedarf Außen- und Vorlauftemperatursensor. Temperaturquellen benötigen eine gültige Temperatureinheit. HA rechnet sie intern in Celsius um.
 6. Richte unter **Heizung** die Pumpe ein. Gibt es mehrere Heizkreise, legst du die weiteren dort an und wählst bei Raum und Pumpe den passenden; ohne Auswahl versorgt eine neue Pumpe alle Kreise.
 
-Der Dialog **Konfigurieren** hat drei Einträge:
+Der Dialog **Konfigurieren** hat vier Einträge:
 
 | Eintrag | Inhalt |
 |---|---|
 | Räume | Liste aller Räume und Heizkörperthermostate. Ein Raum öffnet sein Menü: Name, Fühler & Ventil · Temperatur & Anwesenheit · Zeitfenster · Fenster & Boost · weitere Regeln · entfernen. Darunter stehen Raum hinzufügen, Heizkörperthermostat hinzufügen und die Übernahme von einem alten Thermostat. |
 | Heizung | Nachtabsenkung und Temperatursensoren, die Pumpen und die Heizkreise. Ein Eintrag öffnet sein Formular; dort lässt er sich auch entfernen. |
 | Betriebsart | Beobachten oder aktiv regeln. |
+| Übersicht fürs Dashboard | Fertige Dashboard-Vorlage für deine Anlage (siehe [Übersicht im Dashboard](#übersicht-im-dashboard)). |
 
 Neue Räume, Ventile, Pumpen und Heizkreise lassen sich nur im Beobachtungsmodus ändern. Im aktiven Betrieb zeigt der Dialog die Temperaturen und Regeln der Räume sowie die Nachtabsenkung. Selten benötigte Felder sind in jedem Formular eingeklappt.
 
@@ -110,7 +111,26 @@ Der Entscheidungssensor zeigt in `target` den Wert, auf den gerade geregelt wird
 
 Das Wärmemodell nutzt Außen- und Vorlauftemperatur für das Lernen. Es übernimmt neue Parameter erst nach einem Vergleich mit zeitlich späteren Beobachtungen. Ohne diese Zusatzsensoren arbeitet die Vorhersage mit Ersatzannahmen. Bei einem unbrauchbaren Raumsensor kann der Regler mit einer begrenzten, historisch oder durch das validierte Modell gestützten Grundlast weiterlaufen. Fehlt diese Grundlage, fordert er das Ausschalten des Raums an. Der Notbetrieb ist in der aktuellen Version auf 72 Stunden pro durchgehender Laufzeitepisode und höchstens 50 % Grundlast begrenzt.
 
-Störungen erscheinen unter **Einstellungen → Reparaturen**: ein Raumfühler ohne brauchbaren Wert, ein Raum, der trotz Heizen nicht wärmer wird, ein Ventil, das nicht wie befohlen schaltet, und eine druckgeregelte Pumpe, die nicht erreichbar ist oder den Sollwert nicht übernimmt. Jeder Hinweis nennt Raum bzw. Gerät und verschwindet von selbst, sobald die Ursache behoben ist. Diese Hinweise gibt es nur im aktiven Betrieb.
+Störungen erscheinen unter **Einstellungen → Reparaturen**: ein Raumfühler ohne brauchbaren Wert, ein Raum, der trotz Heizen nicht wärmer wird, ein Ventil, das nicht wie befohlen schaltet, und eine druckgeregelte Pumpe, die nicht erreichbar ist oder den Sollwert nicht übernimmt. Jeder Hinweis nennt Raum bzw. Gerät und verschwindet von selbst, sobald die Ursache behoben ist. Diese Hinweise gibt es nur im aktiven Betrieb. Der Binärsensor **Störung** ist an, solange ein Hinweis von HeizkreisPilot offen ist, und eignet sich für eine eigene Benachrichtigung.
+
+## Übersicht im Dashboard
+
+**Konfigurieren → Übersicht fürs Dashboard (Vorlage)** erzeugt ein Dashboard für genau deine Anlage. Es verwendet nur Standard-Karten von Home Assistant:
+
+- je Heizkreis eine Spalte mit allen Räumen: Ist-Temperatur, Sollwert mit Plus und Minus und darunter die Regelung, zum Beispiel „Heizt an · 22:00 → 23 °C“ mit dem nächsten erwarteten Sollwertwechsel,
+- Heizkörperthermostate mit dem Grund für ihren Sollwert,
+- unter **Anlage** die Betriebsart, Störung, je Pumpe **Soll** (was die Regelung verlangt: An/Aus bzw. Soll-Förderhöhe) und **Ist** (was die Pumpe meldet), die Nachtabsenkung sowie Außen- und Vorlauftemperatur,
+- die wichtigsten Werte zusätzlich als Plaketten am oberen Rand.
+
+So kommt die Vorlage ins Dashboard:
+
+1. Den ganzen Text im Feld **Vorlage** markieren und kopieren.
+2. **Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von Grund auf**.
+3. Das neue Dashboard öffnen, Stift oben rechts → ⋮ → **Raw-Konfigurationseditor**, alles ersetzen und speichern.
+
+Die Vorlage ist eine Momentaufnahme. Nach neuen Räumen, Pumpen oder Heizkreisen holst du sie neu. Eigene Änderungen am Dashboard bleiben, solange du es nicht wieder überschreibst.
+
+Dafür gibt es am Gerät der Integration drei Statuswerte: **Aktive Regelung** (an im aktiven Betrieb), **Störung** und **Nachtabsenkung** (Zeitfenster und Absenkung, nur wenn eine eingetragen ist). Der Entscheidungssensor jedes Raums zeigt seinen Zustand in Klartext (Heizt an, Heizt, Heizt durch, Wartet, Pausiert, Aus, Notbetrieb ohne Fühler) und im Attribut `next_change` den nächsten Sollwertwechsel. Der Statussensor einer Relaispumpe zeigt **An** oder **Aus**.
 
 Jeder Raum erhält einen Entscheidungssensor. Seine Attribute zeigen unter anderem die vorhergesagte Mindest- und Höchsttemperatur, die geschätzte Wartezeit und die gemeldete Ventilstellung. Der Pumpensensor zeigt den angestrebten Zustand bzw. die Soll-Förderhöhe. Vorhersagen, Wartezeit, angeforderte Impulsdauer sowie Mess- und Korrekturwerte der Pumpe ändern sich fast bei jeder Aktualisierung. Sie sind live sichtbar, werden aber nicht in der HA-Datenbank aufgezeichnet. Den Verlauf der Entscheidungen zeichnet HA weiterhin auf. Eine in HA separat gemessene Leistung oder ein Wärmemengenzähler ist für eine Verbrauchsauswertung aussagekräftiger als Ventillaufzeit.
 

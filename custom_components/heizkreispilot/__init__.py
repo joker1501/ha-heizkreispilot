@@ -8,7 +8,7 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .layout import DOMAIN
 from .runtime import DATA_DIR, Runtime, room_thermostats
 
-PLATFORMS = (Platform.CLIMATE, Platform.SENSOR)
+PLATFORMS = (Platform.BINARY_SENSOR, Platform.CLIMATE, Platform.SENSOR)
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -44,6 +44,9 @@ def _prune_entities(hass, entry, profile):
         )
         for key in profile.get(group, {})
     }
+    expected.update(f"{entry.entry_id}_hub_{kind}" for kind in ("problem", "active"))
+    if profile.get("setback"):
+        expected.add(f"{entry.entry_id}_hub_setback")
     for key, rule in profile.get("comfort", {}).items():
         uid = f"{entry.entry_id}_comfort_{key}"
         expected.add(uid + "_phase")
@@ -70,6 +73,7 @@ def _prune_devices(hass, entry, profile):
     Removing a device removes its entities, so one that still has any stays."""
     rooms = room_thermostats(hass, entry, profile)
     devices = {f"{entry.entry_id}_room_{key}" for key in profile["rooms"]}
+    devices.add(f"{entry.entry_id}_hub")
     devices.update(f"{entry.entry_id}_pump_{key}" for key in profile["pumps"])
     devices.update(
         f"{entry.entry_id}_comfort_{key}"

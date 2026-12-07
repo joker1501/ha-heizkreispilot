@@ -3,7 +3,7 @@ from datetime import datetime
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.const import EntityCategory
 from homeassistant.core import callback
-from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .layout import DOMAIN
 from .runtime import room_thermostats
@@ -18,12 +18,23 @@ RADIATOR = (
 )
 
 
+def hub_device(entry):
+    """Device for what concerns the whole installation."""
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"{entry.entry_id}_hub")},
+        name=entry.title,
+        entry_type=DeviceEntryType.SERVICE,
+    )
+
+
 async def async_setup_entry(hass, entry, async_add_entities):
     rt = entry.runtime_data
     entities = []
     for group, kind in (("rooms", "room"), ("pumps", "pump")):
         for key, item in rt.profile[group].items():
             entities.append(Status(rt, kind + "_" + key, item))
+    if rt.profile.get("setback"):
+        entities.append(Setback(rt))
     rooms = room_thermostats(hass, entry, rt.profile)
     for key, rule in rt.profile.get("comfort", {}).items():
         signal = "comfort_" + key
@@ -72,6 +83,9 @@ class Status(SensorEntity):
         )
         if item.get("kind") == "pressure":
             self._attr_native_unit_of_measurement = "m"
+        elif item.get("kind") == "relay":
+            self._attr_device_class = "enum"
+            self._attr_options = ["on", "off"]
         if key.startswith("room_"):
             self._attr_device_class = "enum"
             self._attr_options = [
@@ -106,6 +120,22 @@ class Status(SensorEntity):
     @property
     def extra_state_attributes(self):
         return {"active_control": self.rt.active, **self.rt.reports.get(self.key, {})}
+
+
+class Setback(SensorEntity):
+    """Night setback of the heat source as entered, for a dashboard."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "setback"
+
+    def __init__(self, rt):
+        night = rt.profile["setback"]
+        self._attr_unique_id = f"{rt.entry.entry_id}_hub_setback"
+        self._attr_device_info = hub_device(rt.entry)
+        self._attr_native_value = (
+            f"{night['start']}–{night['end']} · −{night['delta']:g} °C"
+        )
 
 
 class ComfortStatus(Status):

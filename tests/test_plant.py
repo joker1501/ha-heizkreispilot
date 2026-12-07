@@ -21,6 +21,7 @@ layout = importlib.import_module(PKG + ".layout")
 Plant = importlib.import_module(PKG + ".plant").Plant
 thermostat = importlib.import_module(PKG + ".thermostat")
 engine = importlib.import_module(PKG + ".engine")
+dashboard = importlib.import_module(PKG + ".dashboard")
 DAY = 86400
 
 
@@ -221,6 +222,71 @@ class SystemTests(unittest.TestCase):
             p.host.states = copy.deepcopy(self.states)
             p._tick({})
             self.assertIsNone(p._verify)
+
+    def test_dashboard_overview_follows_the_installation(self):
+        self.cfg["comfort"] = {
+            "x": {"name": "a", "target": "climate.a", "home": 21},
+            "y": {"name": "Bath radiator", "target": "climate.trv", "home": 22},
+        }
+        self.cfg["outdoor"] = "sensor.outdoor"
+        own = {
+            ("climate", "a"): "climate.a",
+            ("climate", "b"): "climate.b",
+            ("decision", "a"): "sensor.a_control",
+            ("decision", "b"): "sensor.b_control",
+            ("decision", "c"): "sensor.c_control",
+            ("phase", "x"): "sensor.a_reason",
+            ("pump", "p"): "sensor.pump_target",
+            ("problem", None): "binary_sensor.fault",
+        }
+
+        def find(kind, key=None):
+            return own.get((kind, key))
+
+        config = dashboard.overview(self.cfg, find, {"a": "x"}, "en-GB")
+        (view,) = config["views"]
+        self.assertEqual((view["type"], view["max_columns"]), ("sections", 3))
+        titles = [s["cards"][0]["heading"] for s in view["sections"]]
+        self.assertEqual(titles, ["East", "West", "Radiators", "Installation"])
+        east, west, radiators, plant = (s["cards"][1:] for s in view["sections"])
+        # A room: its thermostat with the setpoint buttons, then control and,
+        # with rules, the reason beside it.
+        self.assertEqual(
+            [(c["entity"], c["grid_options"]["columns"]) for c in east],
+            [
+                ("climate.a", 12),
+                ("sensor.a_control", 6),
+                ("sensor.a_reason", 6),
+                ("climate.b", 12),
+                ("sensor.b_control", 12),
+            ],
+        )
+        self.assertEqual(east[0]["features"], [{"type": "target-temperature"}])
+        self.assertEqual(east[1]["state_content"], ["state", "next_change"])
+        # Room c has no thermostat entity yet: only what exists is shown.
+        self.assertEqual([c["entity"] for c in west], ["sensor.c_control"])
+        self.assertEqual(
+            [(c["entity"], c.get("name")) for c in radiators],
+            [("climate.trv", "Bath radiator")],
+        )
+        # The pump shows what the controller wants beside what is set.
+        self.assertEqual(
+            [(c["entity"], c.get("name")) for c in plant],
+            [
+                ("binary_sensor.fault", "Fault"),
+                ("sensor.pump_target", "Pump · target"),
+                ("switch.pump", "Pump · actual"),
+                ("sensor.outdoor", "Outdoor"),
+            ],
+        )
+        self.assertEqual(
+            [b["entity"] for b in view["badges"]],
+            ["binary_sensor.fault", "sensor.pump_target", "sensor.outdoor"],
+        )
+        one = copy.deepcopy(self.cfg)
+        del one["circuits"]["2"], one["rooms"]["c"]
+        view = dashboard.overview(one, find, {}, "de")["views"][0]
+        self.assertEqual(view["sections"][0]["cards"][0]["heading"], "Räume")
 
     def test_pump_bridges_a_handover_but_never_starts_on_it(self):
         self.state("switch.a", "on")

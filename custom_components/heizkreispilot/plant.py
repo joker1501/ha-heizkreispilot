@@ -212,5 +212,12 @@ class Plant(Engine):
                 ).isoformat(timespec="minutes")
                 if r.outlook
                 else None,
+                # The same as one short text for a dashboard tile.
+                next_change=(
+                    f"{datetime.fromtimestamp(r.outlook[0], self.zone):%H:%M}"
+                    f" → {r.outlook[1]:g} °C"
+                )
+                if r.outlook
+                else None,
             )
         return result

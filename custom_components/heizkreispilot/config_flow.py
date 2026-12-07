@@ -18,8 +18,10 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector as sel
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_conversion import TemperatureConverter
+from homeassistant.util.yaml import dump
 
 from . import legacy
+from .dashboard import overview
 from .layout import (
     DAYS,
     DEVICE_PROGRAM,
@@ -358,8 +360,39 @@ class Options(config_entries.OptionsFlow):
 
     async def async_step_init(self, user_input=None):
         return self.async_show_menu(
-            step_id="init", menu_options=["rooms", "heating", "operation"]
+            step_id="init",
+            menu_options=["rooms", "heating", "operation", "dashboard"],
         )
+
+    async def async_step_dashboard(self, user_input=None):
+        """Overview for a dashboard, to paste into its raw configuration."""
+        if user_input is not None:
+            # Nothing to save: the options stay as they are.
+            return self.async_create_entry(
+                title="", data=dict(self.config_entry.options)
+            )
+        registry = er.async_get(self.hass)
+        entry_id = self.config_entry.entry_id
+        own = {
+            "decision": ("sensor", "room_{}_status"),
+            "pump": ("sensor", "pump_{}_status"),
+            "phase": ("sensor", "comfort_{}_phase"),
+            "problem": ("binary_sensor", "hub_problem"),
+            "active": ("binary_sensor", "hub_active"),
+            "setback": ("sensor", "hub_setback"),
+        }
+
+        def find(kind, key=None):
+            if kind == "climate":
+                return self.room_target(key)
+            domain, unique = own[kind]
+            return registry.async_get_entity_id(
+                domain, DOMAIN, f"{entry_id}_{unique.format(key)}"
+            )
+
+        config = overview(self.profile, find, self.bound(), self.hass.config.language)
+        text = sel.TextSelector(sel.TextSelectorConfig(multiline=True))
+        return form(self, "dashboard", [("yaml", text, False)], {"yaml": dump(config)})
 
     async def async_step_rooms(self, user_input=None):
         """Every room and radiator, and the ways to add one."""

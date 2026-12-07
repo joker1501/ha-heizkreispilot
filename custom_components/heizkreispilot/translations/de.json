@@ -25,7 +25,8 @@
         "menu_options": {
           "rooms": "Räume",
           "heating": "Heizung: Nachtabsenkung, Pumpe & Heizkreise",
-          "operation": "Betriebsart: Beobachten oder aktiv regeln"
+          "operation": "Betriebsart: Beobachten oder aktiv regeln",
+          "dashboard": "Übersicht fürs Dashboard (Vorlage)"
         }
       },
       "operation": {
@@ -371,6 +372,14 @@
             "description": "Ein Schalter in Home Assistant stellt den Raum auf eine feste Temperatur, die ein Zahlenhelfer vorgibt. Solange der Schalter an ist, gelten Zeitfenster und Abwesenheit nicht."
           }
         }
+      },
+      "dashboard": {
+        "title": "Übersicht fürs Dashboard",
+        "description": "Diese Vorlage zeigt alle Räume mit Ist- und Solltemperatur, die Regelung, Pumpe und Störungen. Sie passt zu deiner Anlage und verwendet nur Standard-Karten.\n\n1. Den ganzen Text im Feld markieren und kopieren.\n2. Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von Grund auf.\n3. Das neue Dashboard öffnen, Stift oben rechts → ⋮ → Raw-Konfigurationseditor, alles ersetzen und speichern.\n\nNach neuen Räumen oder Pumpen die Vorlage hier neu holen.",
+        "data": {
+          "yaml": "Vorlage"
+        },
+        "submit": "Fertig"
       }
     },
     "error": {
@@ -408,13 +417,13 @@
         "name": "Regelentscheidung",
         "state": {
           "starting": "Startet",
-          "stop": "Sofort aus",
+          "stop": "Aus",
           "paused": "Pausiert",
-          "fallback": "Sensor-Notbetrieb",
-          "heat": "Wärme anfordern",
-          "hold": "Impuls halten",
-          "extend": "Impuls verlängern",
-          "wait": "Abwarten"
+          "fallback": "Notbetrieb ohne Fühler",
+          "heat": "Heizt an",
+          "hold": "Heizt",
+          "extend": "Heizt durch",
+          "wait": "Wartet"
         },
         "state_attributes": {
           "target": {
@@ -437,11 +446,18 @@
           },
           "reason": {
             "name": "Grund"
+          },
+          "next_change": {
+            "name": "Nächster Wechsel"
           }
         }
       },
       "pump_status": {
-        "name": "Pumpensollwert"
+        "name": "Pumpensollwert",
+        "state": {
+          "on": "An",
+          "off": "Aus"
+        }
       },
       "comfort_target": {
         "name": "Profilsollwert"
@@ -482,6 +498,17 @@
             "name": "Gelernter Versatz"
           }
         }
+      },
+      "setback": {
+        "name": "Nachtabsenkung"
+      }
+    },
+    "binary_sensor": {
+      "problem": {
+        "name": "Störung"
+      },
+      "active": {
+        "name": "Aktive Regelung"
       }
     }
   },

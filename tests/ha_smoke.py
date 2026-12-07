@@ -11,6 +11,7 @@ import tempfile
 from homeassistant import bootstrap, runner
 from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.util.yaml import parse_yaml
 from homeassistant.helpers import (
     device_registry as dr,
     entity_registry as er,
@@ -69,6 +70,9 @@ async def run(folder):
                 flow = await configure(flow["flow_id"], {"next_step_id": step})
             return flow
 
+        def names(devices):
+            return sorted(device.name for device in devices)
+
         async def edit(steps, values, step=None):
             form = await open_step(*steps)
             assert form["step_id"] == (step or steps[-1]), form
@@ -79,7 +83,12 @@ async def run(folder):
 
         # Three entries; a new installation offers what can be added.
         menu = await hass.config_entries.options.async_init(entry.entry_id)
-        assert menu["menu_options"] == ["rooms", "heating", "operation"], menu
+        assert menu["menu_options"] == [
+            "rooms",
+            "heating",
+            "operation",
+            "dashboard",
+        ], menu
         menu = await open_step("rooms")
         assert list(menu["menu_options"]) == [
             "room_add",
@@ -235,7 +244,7 @@ async def run(folder):
         assert hass.states.get(thermostat).attributes["temperature"] == 21
         # Room and profile are one device.
         devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-        assert [device.name for device in devices] == ["Test room"], devices
+        assert names(devices) == ["Test house", "Test room"], devices
         # An installation from before that: the sensors return to the room.
         profile_key = next(iter(entry.options["profile"]["comfort"]))
         former = dr.async_get(hass).async_get_or_create(
@@ -259,8 +268,9 @@ async def run(folder):
         gone()
         assert any(leftover in item[1] for item in cleared if item[0] == "removed")
         devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-        assert [device.name for device in devices] == ["Test room"], devices
-        assert registry.async_get(moved).device_id == devices[0].id
+        assert names(devices) == ["Test house", "Test room"], devices
+        room_device = next(d for d in devices if d.name == "Test room")
+        assert registry.async_get(moved).device_id == room_device.id
         assert registry.async_get(moved).entity_id == moved
         flow = await open_step(*room_steps)
         assert "comfort_reset" in flow["menu_options"], flow
@@ -473,6 +483,28 @@ async def run(folder):
         # The YAML generic thermostat still switches the room valve.
         conflict = "actuator_conflict_test_valve"
         assert issues.async_get_issue(DOMAIN, conflict), list(issues.issues)
+        fault = registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, f"{entry.entry_id}_hub_problem"
+        )
+        assert hass.states.get(fault).state == "on", hass.states.get(fault)
+        # The overview for a dashboard names only entities that exist.
+        form = await open_step("dashboard")
+        text = suggested(form["data_schema"])["yaml"]
+        (view,) = parse_yaml(text)["views"]
+        cards = [card for part in view["sections"] for card in part["cards"]]
+        shown = [card["entity"] for card in cards if "entity" in card]
+        shown += [item["entity"] for item in view["badges"]]
+        assert thermostat in shown and fault in shown, shown
+        assert "climate.test_radiator" in shown, shown
+        missing = [entity for entity in shown if hass.states.get(entity) is None]
+        assert not missing, missing
+        setback = registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_hub_setback"
+        )
+        assert hass.states.get(setback).state == "21:00–05:00 · −1 °C"
+        before = dict(entry.options)
+        done = await configure(form["flow_id"], {"yaml": text})
+        assert done["type"] == "create_entry" and entry.options == before, done
         flow = await hass.config_entries.options.async_init(entry.entry_id)
         flow = await configure(flow["flow_id"], {"next_step_id": "operation"})
         flow = await configure(flow["flow_id"], {"active": True, "handover": True})
@@ -501,6 +533,8 @@ async def run(folder):
         )
         entry.runtime_data.check_conflicts()
         assert not issues.async_get_issue(DOMAIN, conflict)
+        await hass.async_block_till_done()
+        assert hass.states.get(fault).state == "off", hass.states.get(fault)
         diagnostics = importlib.import_module(f"custom_components.{DOMAIN}.diagnostics")
         report = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
         json.dumps(report)
@@ -513,7 +547,7 @@ async def run(folder):
         profile = entry.options["profile"]
         assert profile["rooms"] == {} and list(profile["comfort"]) == [radiator_key]
         devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
-        assert [device.name for device in devices] == ["Test radiator"], devices
+        assert names(devices) == ["Test house", "Test radiator"], devices
         assert (await hass.config_entries.async_remove(entry.entry_id))[
             "require_restart"
         ] is False
