@@ -94,9 +94,34 @@ def validate(data):
     )
     require(
         set(data)
-        <= {"version", "circuits", "rooms", "pumps", "outdoor", "flow", "comfort"},
+        <= {
+            "version",
+            "circuits",
+            "rooms",
+            "pumps",
+            "outdoor",
+            "flow",
+            "comfort",
+            "setback",
+        },
         "invalid_profile",
     )
+    if "setback" in data:
+        # Night setback of the heat source: floor rooms follow it and plan ahead.
+        night = data["setback"]
+        require(
+            isinstance(night, dict) and set(night) == {"start", "end", "delta"},
+            "invalid_profile",
+        )
+        require(
+            all(
+                isinstance(night[f], str) and CLOCK.fullmatch(night[f])
+                for f in ("start", "end")
+            )
+            and night["start"] != night["end"],
+            "invalid_time",
+        )
+        number(night["delta"], 0.1, 10)
     for group in ("circuits", "rooms", "pumps"):
         items = data.get(group)
         require(isinstance(items, dict), "invalid_profile")
@@ -143,6 +168,7 @@ def validate(data):
                 "max_duty",
                 "model",
                 "setpoint",
+                "lookahead",
             },
             "invalid_profile",
         )
@@ -153,6 +179,7 @@ def validate(data):
             claim(entity(r["source"], "climate"))
         require(r.get("driver") in ("homematic", "switch"), "invalid_driver")
         require(type(r.get("extend", False)) is bool, "invalid_profile")
+        require(type(r.get("lookahead", True)) is bool, "invalid_profile")
         number(r.get("delay"), 30, 600, integer=True)
         number(r.get("band", 0.25), 0.05, 2)
         number(r.get("max_duty", 0.9), 0.5, 1.0)

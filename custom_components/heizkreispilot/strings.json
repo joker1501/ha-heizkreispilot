@@ -21,17 +21,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Configure installation",
+        "title": "Set up HeizkreisPilot",
         "menu_options": {
-          "operation": "Change operating mode",
-          "environment": "Set outdoor and supply sensors",
-          "circuit": "Add circuit",
-          "room": "Add room",
-          "edit": "Edit item",
-          "remove": "Remove item",
-          "comfort_menu": "Room temperatures & presence",
-          "migrate": "Take over room from old thermostat",
-          "pump_type": "Add pump"
+          "plant_menu": "Installation: rooms, circuits & pumps",
+          "comfort_menu": "Room temperatures & time windows",
+          "environment": "Heating: night setback & sensors",
+          "operation": "Operating mode: observe or control"
         }
       },
       "operation": {
@@ -43,11 +38,26 @@
         }
       },
       "environment": {
-        "title": "Shared temperature sensors",
-        "description": "Outdoor and supply temperatures improve the forecast and enable model training.",
-        "data": {
-          "outdoor": "Outdoor temperature",
-          "flow": "Supply temperature"
+        "title": "Heating: night setback & sensors",
+        "description": "If your heating lowers itself at night (for example from 24 to 23 °C), enter it here. HeizkreisPilot regulates the floor rooms to the lowered value during that time and plans the change ahead: no heat before the start that would only arrive afterwards, and heating up again in time for the end.",
+        "sections": {
+          "setback": {
+            "name": "Night setback of the heating",
+            "description": "0 °C switches the night setback off.",
+            "data": {
+              "setback_delta": "Reduction in °C (0 = none)",
+              "setback_start": "Start",
+              "setback_end": "End"
+            }
+          },
+          "sensors": {
+            "name": "Shared temperature sensors",
+            "description": "Outdoor and flow temperature improve the forecast. A changed sensor returns to observation mode for a check.",
+            "data": {
+              "outdoor": "Outdoor temperature",
+              "flow": "Flow temperature"
+            }
+          }
         }
       },
       "circuit": {
@@ -60,18 +70,31 @@
       },
       "room": {
         "title": "Room",
-        "description": "Leave the external thermostat empty to create a Home Assistant thermostat. An external thermostat must only supply the target.",
+        "description": "Four entries are enough: name, heating circuit, room sensor and valve. Without an existing thermostat HeizkreisPilot creates its own.",
         "data": {
           "name": "Name",
           "circuit": "Circuit",
           "sensor": "Room temperature sensor",
           "valve": "Valve (on = opens)",
-          "driver": "Valve driver",
-          "source": "Existing thermostat as setpoint source (optional)",
-          "delay": "Valve opening time in seconds",
-          "band": "Stop margin above target in °C",
-          "max_duty": "Maximum duty per window (0.5–1.0)",
-          "extend": "Extend current pulse on sustained demand"
+          "source": "Existing thermostat as setpoint source (optional)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "description": "The defaults suit common thermal actuators.",
+            "data": {
+              "driver": "Valve driver",
+              "delay": "Valve opening time in seconds",
+              "band": "Switch-off limit above setpoint in °C",
+              "max_duty": "Maximum heating share per window (0.5–1.0)",
+              "lookahead": "Plan setpoint changes ahead (night setback, recurring times)",
+              "extend": "Keep the valve open continuously even without a deficit"
+            },
+            "data_description": {
+              "lookahead": "Heats in time for an expected rise and saves heat before a setback.",
+              "extend": "Far below the setpoint the valve stays open anyway while no other room waits at the manifold."
+            }
+          }
         }
       },
       "pump_type": {
@@ -88,21 +111,43 @@
           "name": "Name",
           "circuits": "Served circuits",
           "entity": "Pump switch or head setpoint (m)",
-          "delay": "Valve opening time in seconds",
           "mode": "Operating mode entity",
           "control": "Control mode entity",
           "mode_value": "Allowed operating mode (exact HA state)",
-          "control_value": "Allowed control mode (exact HA state)",
-          "head_min": "Minimum head (m)",
-          "head_max": "Maximum head (m)",
-          "night_head_max": "Maximum night head (m)",
-          "head_per_valve": "Additional head per open valve (m)",
-          "night_start": "Night starts (HH:MM)",
-          "night_end": "Night ends (HH:MM)",
-          "measured_head": "Measured head (optional)",
-          "measured_flow": "Measured flow (optional)",
-          "measured_power": "Measured power (optional)",
-          "measured_rpm": "Measured rpm (optional)"
+          "control_value": "Allowed control mode (exact HA state)"
+        },
+        "sections": {
+          "head": {
+            "name": "Head",
+            "data": {
+              "head_min": "Minimum head (m)",
+              "head_max": "Maximum head (m)",
+              "head_per_valve": "Additional head per open valve (m)"
+            }
+          },
+          "night": {
+            "name": "Pump at night",
+            "data": {
+              "night_start": "Night start (HH:MM)",
+              "night_end": "Night end (HH:MM)",
+              "night_head_max": "Maximum head at night (m)"
+            }
+          },
+          "measured": {
+            "name": "Measurements (optional)",
+            "data": {
+              "measured_head": "Actual head",
+              "measured_flow": "Flow rate",
+              "measured_power": "Power consumption",
+              "measured_rpm": "Speed"
+            }
+          },
+          "advanced": {
+            "name": "Advanced",
+            "data": {
+              "delay": "Valve opening time in seconds"
+            }
+          }
         }
       },
       "edit": {
@@ -120,48 +165,40 @@
         }
       },
       "comfort_menu": {
-        "title": "Room temperatures & presence",
+        "title": "Room temperatures & time windows",
         "menu_options": {
-          "comfort_add": "Add profile",
-          "comfort_edit": "Edit room profile",
-          "comfort_remove": "Remove profile",
-          "comfort_import": "Import profiles",
-          "comfort_rules_pick": "Edit devices, boost & windows",
-          "comfort_slots_pick": "Edit time windows",
-          "comfort_radiator_pick": "Edit radiator control"
-        }
-      },
-      "comfort_edit": {
-        "title": "Room temperatures & presence",
-        "data": {
-          "item": "Room and thermostat"
-        }
-      },
-      "comfort_remove": {
-        "title": "Room temperatures & presence",
-        "data": {
-          "item": "Room and thermostat"
+          "comfort_pick": "Edit profile",
+          "comfort_add": "Create new profile",
+          "comfort_import": "Import profiles"
         }
       },
       "comfort_confirm": {
-        "title": "Room temperatures & presence",
+        "title": "Remove profile",
         "description": "Remove profile {detail}?",
         "data": {
           "confirm": "Confirm removal"
         }
       },
       "comfort": {
-        "title": "Room temperatures & presence",
-        "description": "Leave people empty for a fixed temperature. Any selected person at home selects the home target. Create one profile per thermostat in a mixed room. For existing schedules select the old thermostat as source and leave people empty. Identical source and target enables monitoring only.",
+        "title": "Temperatures & presence",
+        "description": "Leave the people field empty for a constant temperature. With several people one person at home is enough. Create one profile per heating system in the same room.",
         "data": {
           "name": "Profile name",
           "target": "Thermostat to control",
           "home": "Home or fixed (°C)",
           "people": "People (optional)",
           "away": "Away (°C)",
-          "delay": "Continuous absence before setback (minutes)",
-          "reference": "Existing HA schedule · target source (optional)",
-          "device_program": "Thermostat's own weekly program"
+          "delay": "Continuous absence before setback (minutes)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced: existing schedule, device program",
+            "description": "For existing schedules choose the previous thermostat as setpoint source and leave people empty. If source and target are identical, the profile only shows the setpoint.",
+            "data": {
+              "reference": "Existing HA schedule · setpoint source (optional)",
+              "device_program": "The thermostat's own weekly program"
+            }
+          }
         }
       },
       "comfort_import": {
@@ -171,59 +208,92 @@
           "file": "Profile file (.json)"
         }
       },
-      "comfort_rules_pick": {
-        "title": "Edit devices, boost & windows",
-        "data": {
-          "item": "Room and thermostat"
-        }
-      },
       "comfort_rules": {
-        "title": "Edit devices, boost & windows",
-        "description": "{detail} · Window takes priority, followed by boost, manual mode, a change at the thermostat, absence, device and schedule or time windows. Enter times as HH:MM; a device without times applies all day. Hold a change made at the thermostat for the given minutes; 0 turns this off.",
-        "data": {
-          "home_signal": "Shared home signal",
-          "away": "Away (°C)",
-          "delay": "Time before setback (minutes)",
-          "guest": "Guest mode signal",
-          "schedule": "HA schedule",
-          "scheduled": "Temperature while schedule is on (°C)",
-          "manual": "Manual target switch",
-          "manual_value": "Manual target number helper (°C)",
-          "device": "Device or comfort signal",
-          "device_temp": "Temperature when device is on (°C)",
-          "device_start": "Comfort starts (HH:MM)",
-          "device_end": "Comfort ends (HH:MM)",
-          "boost": "Boost trigger (off → on)",
-          "boost_temp": "Boost temperature (°C)",
-          "boost_minutes": "Boost duration (minutes)",
-          "windows": "Window contacts",
-          "window_temp": "Temperature while airing (°C)",
-          "window_minutes": "Open-window delay (minutes)",
-          "override_minutes": "Keep a change at the thermostat (minutes, 0 = off)"
-        }
-      },
-      "comfort_radiator_pick": {
-        "title": "Edit radiator control",
-        "data": {
-          "item": "Room and radiator"
+        "title": "Windows, boost & further rules",
+        "description": "{detail} · Fill in only what you need. Priority: window, boost, manual, change at the thermostat, absence, device, schedule or time windows.",
+        "sections": {
+          "presence": {
+            "name": "Presence & guests",
+            "data": {
+              "home_signal": "Shared home signal",
+              "away": "Away (°C)",
+              "delay": "Delay before lowering (minutes)",
+              "guest": "Guest mode signal"
+            }
+          },
+          "windows": {
+            "name": "Windows",
+            "data": {
+              "windows": "Window contacts",
+              "window_temp": "Temperature while airing (°C)",
+              "window_minutes": "Delay with an open window (minutes)"
+            }
+          },
+          "boost": {
+            "name": "Timed boost",
+            "data": {
+              "boost": "Boost trigger (off → on)",
+              "boost_temp": "Boost temperature (°C)",
+              "boost_minutes": "Boost duration (minutes)"
+            }
+          },
+          "device": {
+            "name": "Device comfort",
+            "description": "Times as HH:MM; without times the signal applies all day.",
+            "data": {
+              "device": "Device or comfort signal",
+              "device_temp": "Comfort temperature while the device is on (°C)",
+              "device_start": "Comfort from (HH:MM)",
+              "device_end": "Comfort until (HH:MM)"
+            }
+          },
+          "schedule": {
+            "name": "HA schedule",
+            "description": "Alternative to the time windows of the profile.",
+            "data": {
+              "schedule": "HA schedule",
+              "scheduled": "Temperature while the schedule is active (°C)"
+            }
+          },
+          "manual": {
+            "name": "Manual mode",
+            "data": {
+              "manual": "Switch for manual setpoint",
+              "manual_value": "Number helper for manual setpoint (°C)"
+            }
+          },
+          "override": {
+            "name": "Change at the thermostat",
+            "description": "A change made at the thermostat is kept this long; 0 switches this off.",
+            "data": {
+              "override_minutes": "Hold in minutes (0 = off)"
+            }
+          }
         }
       },
       "comfort_radiator": {
-        "title": "Edit radiator control",
-        "description": "{detail} · Select a separate room sensor. Clear the sensor to disable correction. Configure the two Aqara fields together.",
+        "title": "Control radiator by room sensor",
+        "description": "{detail} · Choose the separate room sensor. HeizkreisPilot compensates the difference between thermostat head and room and learns the remaining offset until the room itself reaches the setpoint. Without a room sensor the correction is off.",
         "data": {
-          "sensor": "Room temperature sensor",
-          "band": "Setpoint tolerance (°C)",
-          "limit": "Maximum setpoint correction (°C)",
-          "timeout": "Room sensor timeout (minutes)",
-          "input": "Aqara: external temperature input",
-          "selector": "Aqara: internal/external sensor selector"
-        }
-      },
-      "comfort_slots_pick": {
-        "title": "Edit time windows",
-        "data": {
-          "item": "Room and thermostat"
+          "sensor": "Room temperature sensor"
+        },
+        "sections": {
+          "aqara": {
+            "name": "Aqara: feed the room sensor into the device",
+            "description": "Select both fields together only.",
+            "data": {
+              "input": "Input for external temperature",
+              "selector": "Selection internal/external"
+            }
+          },
+          "advanced": {
+            "name": "Advanced",
+            "data": {
+              "band": "Tolerance around the setpoint (°C)",
+              "limit": "Maximum setpoint correction (°C)",
+              "timeout": "Sensor timeout (minutes)"
+            }
+          }
         }
       },
       "comfort_slots": {
@@ -267,12 +337,54 @@
           "circuit": "Circuit",
           "sensor": "Room temperature sensor",
           "valve": "Valve (on = opens)",
-          "driver": "Valve driver",
-          "setpoint": "Setpoint (°C)",
-          "delay": "Valve opening time in seconds",
-          "band": "Stop margin above target in °C",
-          "max_duty": "Maximum duty per window (0.5–1.0)",
-          "extend": "Extend current pulse on sustained demand"
+          "setpoint": "Setpoint (°C)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Advanced",
+            "description": "The defaults suit common thermal actuators.",
+            "data": {
+              "driver": "Valve driver",
+              "delay": "Valve opening time in seconds",
+              "band": "Switch-off limit above setpoint in °C",
+              "max_duty": "Maximum heating share per window (0.5–1.0)",
+              "lookahead": "Plan setpoint changes ahead (night setback, recurring times)",
+              "extend": "Keep the valve open continuously even without a deficit"
+            },
+            "data_description": {
+              "lookahead": "Heats in time for an expected rise and saves heat before a setback.",
+              "extend": "Far below the setpoint the valve stays open anyway while no other room waits at the manifold."
+            }
+          }
+        }
+      },
+      "plant_menu": {
+        "title": "Installation",
+        "description": "Add a heating circuit (manifold) first, then the rooms and, if needed, the pump.",
+        "menu_options": {
+          "room": "Add room",
+          "circuit": "Add heating circuit",
+          "pump_type": "Add pump",
+          "migrate": "Take a room over from an old thermostat",
+          "edit": "Edit entry",
+          "remove": "Remove entry"
+        }
+      },
+      "comfort_pick": {
+        "title": "Choose profile",
+        "data": {
+          "item": "Room and thermostat"
+        }
+      },
+      "comfort_profile": {
+        "title": "Profile · {name}",
+        "description": "{detail}\n\nChoose what to change. Every change is saved at once.",
+        "menu_options": {
+          "comfort": "Temperatures & presence",
+          "comfort_slots_open": "Time windows (weekly plan)",
+          "comfort_rules": "Windows, boost & further rules",
+          "comfort_radiator": "Control radiator by room sensor",
+          "comfort_confirm": "Remove profile"
         }
       }
     },
@@ -300,7 +412,7 @@
     },
     "abort": {
       "no_legacy": "No thermostat found that switches a valve.",
-      "slots_or_schedule": "Time windows were not saved: the profile uses an HA schedule. Remove it under devices, boost & windows first.",
+      "slots_or_schedule": "Time windows were not saved: the profile uses an HA schedule. Remove it under Windows, boost & further rules first.",
       "conflicting_profile": "Time windows were not saved: a profile with an external source cannot have its own rules.",
       "invalid_profile": "Time windows were not saved: invalid profile."
     }
@@ -318,6 +430,29 @@
           "hold": "Continue pulse",
           "extend": "Extend pulse",
           "wait": "Wait"
+        },
+        "state_attributes": {
+          "target": {
+            "name": "Regulated setpoint"
+          },
+          "next_target": {
+            "name": "Next expected setpoint"
+          },
+          "next_target_at": {
+            "name": "Expected change"
+          },
+          "model_validated": {
+            "name": "Thermal model validated"
+          },
+          "valve_feedback": {
+            "name": "Valve feedback"
+          },
+          "active_control": {
+            "name": "Active control"
+          },
+          "reason": {
+            "name": "Reason"
+          }
         }
       },
       "pump_status": {
@@ -356,7 +491,12 @@
         "name": "Override ends"
       },
       "radiator_target": {
-        "name": "Corrected radiator setpoint"
+        "name": "Corrected radiator setpoint",
+        "state_attributes": {
+          "radiator_offset_celsius": {
+            "name": "Learned offset"
+          }
+        }
       }
     }
   },
@@ -377,6 +517,13 @@
         "ignore": "Ignore",
         "warn": "Warn",
         "force_manual": "Switch to manual (heat) in active control"
+      }
+    },
+    "driver": {
+      "options": {
+        "auto": "Detect automatically",
+        "switch": "Switch (HA ends the pulse)",
+        "homematic": "Homematic IP Local (device timer)"
       }
     }
   },

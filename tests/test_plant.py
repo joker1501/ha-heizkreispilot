@@ -2,6 +2,7 @@
 
 import copy
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 import importlib
 from pathlib import Path
 import sys
@@ -18,6 +19,9 @@ pkg.__path__ = [str(ROOT / "custom_components" / "heizkreispilot")]
 sys.modules[PKG] = pkg
 layout = importlib.import_module(PKG + ".layout")
 Plant = importlib.import_module(PKG + ".plant").Plant
+thermostat = importlib.import_module(PKG + ".thermostat")
+engine = importlib.import_module(PKG + ".engine")
+DAY = 86400
 
 
 def profile():
@@ -54,6 +58,14 @@ class SystemTests(unittest.TestCase):
             mock = patch(func, side_effect=lambda: self.now)
             mock.start()
             self.addCleanup(mock.stop)
+        # Periodic timers start relative to the component clock.
+        clock = patch.object(
+            engine.Component,
+            "datetime",
+            lambda component: datetime.fromtimestamp(self.now, component.host.zone),
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
         self.cfg = profile()
         self.calls = []
         self.states = {}
@@ -209,6 +221,251 @@ class SystemTests(unittest.TestCase):
             p.host.states = copy.deepcopy(self.states)
             p._tick({})
             self.assertIsNone(p._verify)
+
+    def test_pump_bridges_a_handover_but_never_starts_on_it(self):
+        self.state("switch.a", "on")
+        self.state("switch.pump", "on")
+        plant = self.start(pump="p")
+        pump = plant.pump
+        pump._check({})
+        self.assertEqual(self.calls, [])
+        # The open valve loses power while the next one has just been switched on.
+        self.state("switch.a", "off", age=0)
+        self.state("switch.b", "on", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.now += 60
+        pump._check({})
+        self.assertEqual(self.calls, [])
+        self.assertTrue(pump.summary["bridging"])
+        # It lasts until the new valve counts as open.
+        self.now += 130
+        pump._check({})
+        self.assertEqual(self.calls, [])
+        self.assertEqual((pump.summary["n_open"], pump.summary["bridging"]), (1, False))
+        # A valve that follows late finds the old one closed: the pump stops.
+        self.state("switch.b", "off", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.now += 120
+        self.state("switch.a", "on", age=0)
+        plant.states = copy.deepcopy(self.states)
+        pump._check({})
+        self.assertEqual(self.calls[-1][0], "switch/turn_off")
+        self.state("switch.pump", "off")
+        plant.states = copy.deepcopy(self.states)
+        self.calls.clear()
+        self.now += 31
+        pump._check({})
+        self.assertEqual(self.calls, [])
+
+    def test_pressure_pump_waits_for_a_silent_valve_only_briefly(self):
+        self.cfg["pumps"]["p"] = dict(
+            kind="pressure",
+            name="P",
+            entity="number.head",
+            circuits=["1"],
+            mode="select.mode",
+            control="sensor.control",
+            mode_value="normal",
+            control_value="constant",
+            delay=180,
+            head_min=2,
+            head_max=5,
+            night_head_max=5,
+            head_per_valve=0.3,
+            night_start="21:30",
+            night_end="05:00",
+        )
+        self.state("switch.a", "unavailable")
+        self.state("number.head", "4")
+        self.state("select.mode", "normal")
+        self.state("sensor.control", "constant")
+        p = self.start(pump="p").pump
+        with patch.object(p, "_night", return_value=False):
+            p._tick({})
+            self.assertEqual(self.calls, [])
+            self.assertIn("wartet", p.summary["decision"])
+            self.now += 601
+            p._tick({})
+        self.assertEqual(self.calls[-1][0], "number/set_value")
+        self.assertEqual(p.summary["n_silent"], 1)
+
+    def changes(self, start, days, events):
+        """Pattern fed with (hour, setpoint) changes on each of `days` days."""
+        pattern = thermostat.SetpointPattern(ZoneInfo("UTC"), start)
+        pattern.record(start, 23.0)
+        for day in days:
+            for hour, value in events:
+                pattern.record(start + day * DAY + hour * 3600, value)
+        return pattern
+
+    def test_recurring_setpoint_change_is_expected(self):
+        start = self.now - self.now % DAY
+        pattern = self.changes(start, range(3), [(6, 24.0), (21, 23.0)])
+        # A single change on the last day is no pattern.
+        pattern.events.append((start + 2 * DAY + 14 * 3600, 24.0, 22.0))
+        pattern.events.append((start + 2 * DAY + 15 * 3600, 22.0, 24.0))
+        pattern.events.sort()
+        morning, evening = start + 3 * DAY + 6 * 3600, start + 3 * DAY + 21 * 3600
+        self.assertEqual(
+            pattern.forecast(morning - 4 * 3600, 23.0, 6 * 3600), [(morning, 24.0)]
+        )
+        self.assertEqual(
+            pattern.forecast(evening - 3600, 24.0, 6 * 3600), [(evening, 23.0)]
+        )
+        self.assertEqual(pattern.forecast(start + 3 * DAY + 13 * 3600, 24.0, 7200), [])
+        # Someone chose another setpoint: the usual step no longer applies.
+        self.assertEqual(pattern.forecast(evening - 3600, 21.0, 6 * 3600), [])
+        # Two days are too few.
+        short = self.changes(start, range(1), [(6, 24.0), (21, 23.0)])
+        self.assertEqual(short.forecast(start + DAY + 2 * 3600, 23.0, 6 * 3600), [])
+        # The pattern survives a restart; a long gap restarts the weekly rhythm.
+        now = evening - 3600
+        saved = pattern.snapshot(now)
+        again = thermostat.SetpointPattern(ZoneInfo("UTC"), now + 60, saved)
+        self.assertEqual(again.forecast(now + 60, 24.0, 6 * 3600), [(evening, 23.0)])
+        late = thermostat.SetpointPattern(ZoneInfo("UTC"), now + 3 * DAY, saved)
+        self.assertEqual(late.since, now + 3 * DAY)
+
+    def test_weekday_pattern_is_not_expected_at_the_weekend(self):
+        monday = self.now - self.now % DAY
+        while datetime.fromtimestamp(monday, timezone.utc).weekday() != 0:
+            monday += DAY
+        weekdays = [d for d in range(13) if d % 7 < 5]
+        pattern = self.changes(monday, weekdays, [(6, 24.0), (21, 23.0)])
+        saturday, next_monday = monday + 12 * DAY, monday + 14 * DAY
+        self.assertEqual(pattern.forecast(saturday + 2 * 3600, 23.0, 6 * 3600), [])
+        self.assertEqual(
+            pattern.forecast(next_monday + 2 * 3600, 23.0, 6 * 3600),
+            [(next_monday + 6 * 3600, 24.0)],
+        )
+        # Switched off since Thursday: Friday morning is no longer expected.
+        stopped = self.changes(monday, weekdays[:-2], [(6, 24.0), (21, 23.0)])
+        friday = monday + 11 * DAY
+        self.assertEqual(stopped.forecast(friday + 2 * 3600, 23.0, 6 * 3600), [])
+
+    def restamp(self, plant=None):
+        for key, item in self.states.items():
+            self.state(key, item["state"], item["attributes"], age=60)
+        if plant:
+            plant.update(copy.deepcopy(self.states))
+
+    def test_night_setback_lowers_target_and_is_planned_ahead(self):
+        self.cfg["setback"] = {"start": "21:00", "end": "05:00", "delta": 1.0}
+        self.cfg["rooms"]["b"]["lookahead"] = False
+        layout.validate(self.cfg)
+        midnight = self.now - self.now % DAY + DAY
+        self.now = midnight + 19 * 3600
+        self.restamp()
+        plant = self.start(False)
+        self.now += 3
+        self.restamp(plant)
+        report = plant.report()
+        self.assertEqual(report["room_a"]["target"], 22.0)
+        self.assertEqual(report["room_a"]["next_target"], 21.0)
+        self.assertEqual(
+            report["room_a"]["next_target_at"],
+            datetime.fromtimestamp(midnight + 21 * 3600, timezone.utc).isoformat(
+                timespec="minutes"
+            ),
+        )
+        # Without lookahead the room follows the setback but does not plan it.
+        self.assertEqual(report["room_b"]["target"], 22.0)
+        self.assertIsNone(report["room_b"]["next_target"])
+        for hour, target, following in ((22, 21.0, None), (27, 21.0, 22.0)):
+            self.now = midnight + hour * 3600
+            self.restamp(plant)
+            self.now += 301
+            self.restamp(plant)
+            report = plant.report()
+            self.assertEqual(report["room_a"]["target"], target)
+            self.assertEqual(report["room_a"]["next_target"], following)
+            self.assertEqual(report["room_b"]["target"], target)
+        with self.assertRaises(ValueError):
+            layout.validate(dict(self.cfg, setback={"start": "21:00", "end": "21:00"}))
+
+    def test_room_heats_ahead_of_an_expected_rise(self):
+        room = thermostat.ThermalPredictor(23.0, self.now)
+        status = dict(
+            window_seconds=1200,
+            open_delay_eff=108,
+            min_on=600,
+            min_effective=480,
+            min_off=300,
+            active=False,
+            remaining_on=0,
+            on_age=0,
+            available_in=0,
+            last_start_window=-1,
+            min_on_remaining=0,
+            cancelled=False,
+            request_ttl=1290,
+        )
+        args = (23.0, 23.0, 2.0, 34.0, self.now, status, 1080, 360)
+        rise = [(self.now + 3600, 24.0)]
+        self.assertLess(room.plan(*args)["predicted_max"], 23.2)
+        ahead = room.plan(*args, changes=rise)
+        self.assertGreater(ahead["effective_seconds"], 0)
+        self.assertTrue(23.8 < ahead["predicted_max"] <= 24.1, ahead)
+        # Before a setback: no pulse whose heat would only arrive afterwards.
+        args = (23.9, 24.0, 2.0, 34.0, self.now, status, 1080, 360)
+        self.assertGreater(room.plan(*args)["effective_seconds"], 0)
+        drop = [(self.now + 900, 23.0)]
+        self.assertEqual(room.plan(*args, changes=drop)["effective_seconds"], 0)
+
+    def run_plant(self, plant, seconds, hook=None):
+        """Advance in 30 s steps with switches that follow their commands."""
+        timers = {}
+
+        def service(name, data):
+            self.calls.append((name, data.copy()))
+            key = data.get("entity_id")
+            if name.endswith("switch_set_on_time"):
+                timers[key] = self.now + data["on_time"]
+            elif name == "switch/turn_on" and self.states[key]["state"] != "on":
+                self.state(key, "on", age=0)
+            elif name == "switch/turn_off":
+                self.state(key, "off", age=0)
+                timers.pop(key, None)
+
+        plant.service = service
+        for _ in range(seconds // 30):
+            self.now += 30
+            for key, off_at in list(timers.items()):
+                if self.now >= off_at:
+                    self.state(key, "off", age=0)
+                    del timers[key]
+            for room in self.cfg["rooms"].values():
+                value = self.states[room["sensor"]]["state"]
+                self.state(room["sensor"], value, age=0)
+            if hook:
+                hook()
+            plant.update(copy.deepcopy(self.states))
+
+    def test_room_far_below_setpoint_heats_without_pause_unless_another_waits(self):
+        plant = self.start()
+        self.run_plant(plant, 3600)
+
+        def count(name, valve):
+            return sum(
+                1 for n, d in self.calls if n == name and d.get("entity_id") == valve
+            )
+
+        # Room c has its manifold to itself: one opening, kept open.
+        self.assertEqual(count("switch/turn_off", "switch.c"), 0)
+        self.assertEqual(plant.report()["room_c"]["decision"], "extend")
+        # Rooms a and b share one place: both get their turn.
+        self.assertGreaterEqual(count("switch/turn_on", "switch.a"), 1)
+        self.assertGreaterEqual(count("switch/turn_on", "switch.b"), 1)
+        timer = "homematicip_local/switch_set_on_time"
+        self.assertEqual(count(timer, "switch.a"), count("switch/turn_on", "switch.a"))
+        # Room b is warm now, so room a may keep its valve open.
+        self.state("sensor.b", "22.0", age=0)
+        self.calls.clear()
+        self.run_plant(plant, 5400)
+        self.assertGreater(
+            count(timer, "switch.a"), count("switch/turn_off", "switch.a") + 1
+        )
+        self.assertEqual(plant.report()["room_a"]["decision"], "extend")
 
     def test_alarms_name_the_room_and_pump(self):
         self.cfg["rooms"]["a"]["name"] = "Bad"

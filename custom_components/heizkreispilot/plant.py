@@ -1,5 +1,6 @@
 """Build the native controller from an installation profile."""
 
+from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
@@ -22,22 +23,39 @@ class RelayPump(Component):
     def initialize(self):
         self.summary = {}
         self.last_command = ("", 0)
+        self.last_open = float("-inf")
         self.run_every(self._check, self.datetime(), 2)
 
     def _check(self, kwargs):
         now = time.time()
-        opened = 0
+        delay = self.args["delay"]
+        opened, started = 0, []
         for valve in self.args["valves"]:
             state = self.get_state(valve, "all")
-            if (
-                state.get("state") == "on"
-                and now - PressurePump._ts(state.get("last_changed"), now)
-                >= self.args["delay"]
-            ):
+            if state.get("state") != "on":
+                continue
+            since = PressurePump._ts(state.get("last_changed"), now)
+            if now - since >= delay:
                 opened += 1
-        desired = "on" if opened else "off"
+            else:
+                started.append(since)
+        if opened:
+            self.last_open = now
         actual = self.get_state(self.args["entity"])
-        self.summary = dict(target=desired, n_open=opened, actual=actual)
+        # Handover: the valve that just lost power closes about as slowly as the
+        # next one opens. If the next one was switched on within half that time,
+        # the two together never fall below half an opening, and a running pump
+        # bridges the change instead of stopping and starting again within
+        # minutes. It never starts on this rule.
+        bridging = bool(
+            not opened
+            and actual == "on"
+            and any(since - self.last_open <= delay / 2 for since in started)
+        )
+        desired = "on" if opened or bridging else "off"
+        self.summary = dict(
+            target=desired, n_open=opened, actual=actual, bridging=bridging
+        )
         if self.host.active and actual in ("on", "off") and actual != desired:
             last, at = self.last_command
             if last != desired or time.monotonic() - at >= 30:
@@ -134,6 +152,8 @@ class Plant(Engine):
                 band=r.get("band", 0.25),
                 max_duty=r.get("max_duty", 0.9),
                 pulse_extension=r.get("extend", False),
+                lookahead=r.get("lookahead", True),
+                setback=self.profile.get("setback"),
                 delay_file=str(delay_path),
                 history_file=str(folder / "history.jsonl"),
                 model_file=str(folder / "model.json"),
@@ -183,5 +203,14 @@ class Plant(Engine):
                 model_validated=r._thermal.validated,
                 wait_seconds=p.get("allocation_wait_seconds"),
                 valve_feedback=r.get_state(r.valve_switch),
+                # Setpoint the room is regulated to (after the night setback) and
+                # the next change the plan already accounts for.
+                target=round(r.target, 2) if r.target is not None else None,
+                next_target=round(r.outlook[1], 2) if r.outlook else None,
+                next_target_at=datetime.fromtimestamp(
+                    r.outlook[0], timezone.utc
+                ).isoformat(timespec="minutes")
+                if r.outlook
+                else None,
             )
         return result

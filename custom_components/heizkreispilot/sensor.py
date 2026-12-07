@@ -11,6 +11,7 @@ RADIATOR = (
     "radiator_room_celsius",
     "radiator_head_celsius",
     "radiator_command_celsius",
+    "radiator_offset_celsius",
     "radiator_sensor_feed",
 )
 

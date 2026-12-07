@@ -315,6 +315,97 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         await manager.apply("r", rule)
         self.assertEqual(len(self.calls), 2)
 
+    async def test_radiator_offset_is_learned_near_the_setpoint_only(self):
+        radiator = self.rt.comfort.radiator
+        clock = self.enterContext(
+            patch(radiator.__class__.__module__ + ".time.monotonic")
+        )
+
+        def learn(room, head, minutes=1, limit=3):
+            for _ in range(minutes):
+                clock.return_value += 60
+                value = radiator.learn("r", 23, room, head, limit)
+            return value
+
+        clock.return_value = 0
+        self.assertEqual(learn(22.8, 22.8), 0)  # first reading only starts the clock
+        # 0.2 K too cold for an hour raises the command by 0.2 K.
+        self.assertAlmostEqual(learn(22.8, 22.8, 60), 0.2, places=2)
+        held = radiator.offset["r"]
+        # A transition, a reading on the setpoint and a long gap teach nothing.
+        self.assertEqual(learn(21.0, 21.0, 30), held)
+        self.assertEqual(learn(23.0, 23.0, 30), held)
+        clock.return_value += 86400
+        self.assertAlmostEqual(learn(22.8, 22.8), held + 0.2 * 120 / 3600, places=4)
+        # At the correction limit and with a closed valve the offset stands still.
+        held = radiator.offset["r"]
+        self.assertEqual(learn(22.8, 25.8, 30), held)
+        radiator.offset["r"] = -0.9
+        self.assertEqual(learn(23.2, 23.2, 30), -0.9)
+        # Too warm with a valve that still regulates lowers it again.
+        radiator.offset["r"] = 0.5
+        self.assertLess(learn(23.2, 23.2, 30), 0.5)
+        self.assertEqual(radiator.__class__.__module__.rsplit(".", 1)[1], "radiator")
+
+    async def test_radiator_command_is_steady_and_offset_survives_restart(self):
+        manager = self.rt.comfort
+        clock = self.enterContext(
+            patch(manager.__class__.__module__ + ".time.monotonic", return_value=1000)
+        )
+        self.state("sensor.room", "22.9", unit="°C")
+        self.state("climate.trv", "heat")
+        self.states["sensor.room"].last_updated = datetime.now(timezone.utc)
+        trv = self.states["climate.trv"].attributes
+        trv.update(
+            current_temperature=23.2,
+            temperature=23,
+            min_temp=5,
+            max_temp=30,
+            target_temp_step=0.5,
+        )
+        rule = {
+            "target": "climate.trv",
+            "home": 23,
+            "radiator": {"sensor": "sensor.room"},
+        }
+        manager.rules = {"r": rule}
+        await manager.apply("r", rule)
+        self.assertEqual(self.calls[-1][2]["temperature"], 23.5)
+        trv["temperature"] = 23.5
+        # The wanted value hovers between two steps: the command stays.
+        trv["current_temperature"] = 23.1
+        report = await manager.apply("r", rule)
+        self.assertEqual((report["output"], len(self.calls)), ("confirmed", 1))
+        # A clear change follows after the pause between two corrections.
+        trv["current_temperature"] = 22.9
+        report = await manager.apply("r", rule)
+        self.assertEqual((report["output"], len(self.calls)), ("rate_limited", 1))
+        clock.return_value += 200
+        await manager.apply("r", rule)
+        self.assertEqual(self.calls[-1][2]["temperature"], 23.0)
+        # A new setpoint is sent at once.
+        trv["temperature"] = 23.0
+        rule["home"] = 21
+        await manager.apply("r", rule)
+        self.assertEqual(len(self.calls), 3)
+        self.assertLess(self.calls[-1][2]["temperature"], 22)
+        manager.radiator.offset["r"] = 0.6
+        await manager.save()
+        fresh = manager.__class__(self.rt)
+        fresh.rules = {"r": rule}
+        await fresh.load()
+        self.assertEqual(fresh.radiator.offset, {"r": 0.6})
+
+    async def test_valve_may_start_ahead_of_an_expected_rise(self):
+        self.state("sensor.a", "22.4", unit="°C")
+        for lane in self.rt.lanes:
+            await lane.run(initial=True)
+        start = ("switch/turn_on", {"entity_id": "switch.a"})
+        with self.assertRaises(ValueError):
+            await self.rt.async_service(None, *start)
+        self.rt.lanes[0].plant.rooms["a"].ceiling = 23.0
+        self.assertTrue(await self.rt.async_service(None, *start))
+
     async def test_aqara_refresh_and_selector_fallback(self):
         manager = self.rt.comfort.radiator
         settings = {"input": "number.external", "selector": "select.sensor"}

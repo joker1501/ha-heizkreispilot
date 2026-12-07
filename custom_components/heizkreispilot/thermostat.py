@@ -11,6 +11,118 @@ from collections import deque
 from .engine import Component
 
 
+class SetpointPattern:
+    """Recurring setpoint changes of one thermostat (e.g. 24 -> 23 every evening).
+
+    The planner cannot move a floor slab within minutes. Knowing that a change
+    is due lets it skip heat that would only arrive after a setback and start
+    early enough to meet a rise. A change counts as recurring when it happened
+    at the same local time (+-20 min) on the comparable previous days.
+    """
+
+    TOLERANCE = 1200  # seconds around the usual time
+    MATCH = 0.3  # K between two setpoints that count as the same step
+    KEEP_DAYS = 10
+    MAX_EVENTS = 400
+
+    def __init__(self, zone, now, saved=None):
+        self.zone = zone
+        self.since = now
+        self.events = []  # (timestamp, old, new)
+        self.last = None
+        self.fresh = True  # first reading after a start: change time unknown
+        try:
+            since = float(saved["since"])
+            rows = [
+                (float(ts), float(a), float(b)) for ts, a, b in saved.get("events", [])
+            ]
+            if not all(math.isfinite(v) for row in rows for v in row):
+                raise ValueError
+            if 0 <= now - since and all(ts <= now for ts, _, _ in rows):
+                # A gap of more than a day says nothing about the days missed.
+                seen = float(saved.get("seen", since))
+                self.since = since if 0 <= now - seen <= 86400 else now
+                self.events = sorted(rows)
+                self.last = float(saved["last"]) if "last" in saved else None
+        except (KeyError, TypeError, ValueError):
+            pass
+        self._trim(now)
+
+    def _trim(self, now):
+        limit = now - self.KEEP_DAYS * 86400
+        self.events = [e for e in self.events if e[0] >= limit][-self.MAX_EVENTS :]
+
+    def record(self, now, value):
+        """Note the current setpoint; returns True when a change was stored."""
+        if self.last is None or self.fresh:
+            self.last, self.fresh = value, False
+            return False
+        if abs(value - self.last) < 0.05:
+            return False
+        old, self.last = self.last, value
+        if self.events and now - self.events[-1][0] < 120:
+            # Dialling through intermediate values is one change.
+            old = self.events.pop()[1]
+            if abs(value - old) < 0.05:
+                return True
+        self.events.append((now, old, value))
+        self._trim(now)
+        return True
+
+    def _shift(self, timestamp, days):
+        """Same local wall-clock time `days` later (negative: earlier)."""
+        local = datetime.fromtimestamp(timestamp, self.zone)
+        return (local + timedelta(days=days)).timestamp()
+
+    def _happened(self, when, old, new):
+        return any(
+            abs(ts - when) <= self.TOLERANCE
+            and abs(a - old) <= self.MATCH
+            and abs(b - new) <= self.MATCH
+            for ts, a, b in self.events
+        )
+
+    def forecast(self, now, current, seconds):
+        """Expected changes within the next `seconds` as [(timestamp, setpoint)]."""
+        history = (now - self.since) / 86400
+        found = []
+        for ts, old, new in self.events:
+            for days in (1, 7):
+                when = self._shift(ts, days)
+                if not now < when <= now + seconds or not 5 <= new <= 35:
+                    continue
+                support = {
+                    k
+                    for k in range(1, 9)
+                    if self._happened(self._shift(when, -k), old, new)
+                }
+                if history >= 7.5:
+                    # Same weekday last week, and yesterday fits last week's rhythm
+                    # (a weekday-only change is absent on Sunday and on Monday's eve).
+                    usual = 7 in support and (1 in support or 8 not in support)
+                else:
+                    usual = 1 in support and 2 in support
+                if usual and len(support) >= 2:
+                    found.append((when, old, new))
+        result, value = [], current
+        for when, old, new in sorted(found):
+            if result and when - result[-1][0] <= self.TOLERANCE:
+                continue
+            # Only a step from the present setpoint is the known pattern.
+            if abs(value - old) <= self.MATCH and abs(new - value) >= 0.05:
+                result.append((when, new))
+                value = new
+        return result
+
+    def snapshot(self, now):
+        return dict(
+            since=self.since,
+            seen=now,
+            last=self.last,
+            events=[list(e) for e in self.events],
+        )
+
+
 class ThermalPredictor:
     """Small gray-box model + pulse-constrained receding-horizon search.
 
@@ -20,6 +132,9 @@ class ThermalPredictor:
     """
 
     TAUS = (0.5, 1.0, 1.5, 2.0, 3.0)  # hours
+    # Cost per K and hour of being warmer than the setpoint valid right now
+    # while still below a setpoint expected within the horizon.
+    EARLY = 0.02
 
     def __init__(self, temperature, now, saved=None):
         self.gain, self.loss, self.bias = 0.60, 0.006, 0.0
@@ -332,17 +447,25 @@ class ThermalPredictor:
         max_effective,
         horizon_minutes=180,
         stop_first=False,
+        changes=(),
     ):
         """Beam search over feasible OFF / 10 / 15 / ~20 minute pulses.
 
         Future actions are predictions only. Only the first action is submitted;
         the manager rechecks real interlocks and the next observation replans.
+
+        `changes` are expected setpoint changes [(timestamp, setpoint)]. The
+        setpoint valid at each moment is the lower bound. Up to the highest
+        setpoint of the horizon a warmer room only costs EARLY, so the planner
+        heats ahead of a rise as late as it can and adds no heat that would
+        only arrive after a setback.
         """
+        ceiling = max([target] + [value for _, value in changes])
         window = status["window_seconds"]
         loss_seconds = status["open_delay_eff"]
         minimum = max(status["min_on"], status["min_effective"] + loss_seconds)
         maximum = min(window, max_effective + loss_seconds)
-        periods = max(3, min(12, math.ceil(horizon_minutes * 60 / window)))
+        periods = max(3, min(18, math.ceil(horizon_minutes * 60 / window)))
         first_active = status["active"]
         existing_end = now + status["remaining_on"] if first_active else now
         existing_start = now - status["on_age"] if first_active else now
@@ -439,6 +562,12 @@ class ThermalPredictor:
                         for point in (on_start, on_start + loss_seconds, on_end):
                             if t < point < boundary:
                                 boundary = point
+                        goal = target
+                        for when, value in changes:
+                            if when <= t:
+                                goal = value
+                            elif when < boundary:
+                                boundary = when
                         hours = (boundary - t) / 3600
                         source = (
                             self.flow_factor(flow, nt)
@@ -452,9 +581,10 @@ class ThermalPredictor:
                         nt = self.temperature_step(
                             nt, integral, outdoor, disturbance, hours
                         )
-                        error = nt - target
                         score += hours * (
-                            4 * max(0, error - 0.02) ** 2 + max(0, -error - 0.02) ** 2
+                            4 * max(0, nt - ceiling - 0.02) ** 2
+                            + max(0, goal - nt - 0.02) ** 2
+                            + self.EARLY * max(0, min(nt, ceiling) - goal)
                         )
                         lo, hi = min(lo, nt), max(hi, nt)
                         t = boundary
@@ -504,6 +634,9 @@ class ThermalPredictor:
 
 
 class Room(Component):
+    LOOKAHEAD = 6 * 3600  # seconds of expected setpoint changes in the plan
+    RECOVERY_DEFICIT = 0.3  # K below the setpoint that allows continuous heating
+
     def initialize(self):
         # wiring
         self.circuit = int(self.args.get("circuit", 1))
@@ -575,6 +708,13 @@ class Room(Component):
         # Per room: continuous demand keeps the valve open (ON_TIME re-armed)
         # instead of OFF pause + new opening delay. Helps capacity-limited rooms.
         self.pulse_extension = bool(self.args.get("pulse_extension", False))
+        # Plan with setpoint changes that are due: learned recurring changes of
+        # the thermostat and the configured night setback of the heat source.
+        self.lookahead = bool(self.args.get("lookahead", True))
+        self.setback = self._parse_setback(self.args.get("setback"))
+        self.target = None  # setpoint in force, after the night setback
+        self.ceiling = None  # highest setpoint the plan may heat towards
+        self.outlook = None  # next expected change (timestamp, setpoint)
         # Home Assistant notifications.
         self.notify_enabled = bool(self.args.get("notify_enabled", True))
         self.notify_service = self.args.get("notify_service")
@@ -625,6 +765,9 @@ class Room(Component):
             self._thermal_room, now, self.model.get("thermal_predictor")
         )
         self._restore_sensor_state(self.model.get("sensor"))
+        self._pattern = SetpointPattern(
+            self.host.zone, now, self.model.get("setpoints")
+        )
         # A valve already on at startup has charged the floor. Retain at
         # least the amount implied by its observable continuous ON age.
         if self._valve_state == "on":
@@ -829,7 +972,7 @@ class Room(Component):
                 with open(self.model_file, "r", encoding="utf-8") as f:
                     d = json.load(f) or {}
                 if d.get("schema_version") == 2:
-                    for k in ("thermal_predictor", "sensor"):
+                    for k in ("thermal_predictor", "sensor", "setpoints"):
                         if isinstance(d.get(k), dict):
                             model[k] = d[k]
         except Exception:
@@ -847,6 +990,7 @@ class Room(Component):
                 good_at=self._sensor_good_at,
                 latched=self._sensor_latched,
             )
+            self.model["setpoints"] = self._pattern.snapshot(time.time())
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(self.model, f, ensure_ascii=False, indent=2, allow_nan=False)
             os.replace(tmp, self.model_file)
@@ -884,6 +1028,10 @@ class Room(Component):
 
     def _safe_off(self, reason):
         self._prediction = None
+        self.target = self.ceiling = self.outlook = None
+        manager = self.get_app(self.manager_app)
+        if manager is not None:
+            manager.note_need(self.valve_switch, False, 0)
         now = time.time()
         self._account_valve(now)
         self._thermal.window_valid = False
@@ -896,6 +1044,69 @@ class Room(Component):
             self.log(f"[FBH-KI V5] {self.valve_switch}: {reason}")
             self._last_reason = reason
         self._schedule_retry(60)
+
+    @staticmethod
+    def _parse_setback(raw):
+        """Night setback of the heat source: (start, end) in minutes, reduction in K."""
+        try:
+            delta = float(raw["delta"])
+            start, end = (
+                int(raw[k][:2]) * 60 + int(raw[k][3:5]) for k in ("start", "end")
+            )
+        except (KeyError, TypeError, ValueError):
+            return None
+        return (start, end, delta) if 0 < delta <= 10 and start != end else None
+
+    def _setback_at(self, timestamp):
+        if self.setback is None:
+            return 0.0
+        start, end, delta = self.setback
+        local = datetime.fromtimestamp(timestamp, self.host.zone)
+        minute = local.hour * 60 + local.minute
+        inside = (
+            start <= minute < end if start < end else minute >= start or minute < end
+        )
+        return delta if inside else 0.0
+
+    def _setback_edges(self, now, seconds):
+        if self.setback is None:
+            return []
+        local = datetime.fromtimestamp(now, self.host.zone)
+        edges = []
+        for days in (0, 1):
+            day = local + timedelta(days=days)
+            for minute in self.setback[:2]:
+                edge = day.replace(
+                    hour=minute // 60, minute=minute % 60, second=0, microsecond=0
+                ).timestamp()
+                if now < edge <= now + seconds:
+                    edges.append(edge)
+        return edges
+
+    def _targets(self, setpoint, now):
+        """Setpoint in force and the changes expected within the lookahead."""
+
+        def value(base, timestamp):
+            return max(5.0, base - self._setback_at(timestamp))
+
+        target = value(setpoint, now)
+        if not self.lookahead:
+            return target, []
+        learned = self._pattern.forecast(now, setpoint, self.LOOKAHEAD)
+        points = sorted(
+            {ts for ts, _ in learned} | set(self._setback_edges(now, self.LOOKAHEAD))
+        )
+        changes, current = [], target
+        for point in points:
+            base = setpoint
+            for ts, new in learned:
+                if ts <= point:
+                    base = new
+            expected = value(base, point)
+            if abs(expected - current) >= 0.05:
+                changes.append((point, expected))
+                current = expected
+        return target, changes
 
     def _tick(self, kwargs):
         if self._retry_handle:
@@ -920,6 +1131,10 @@ class Room(Component):
             self._fallback_end(now, "invalid setpoint")
             self._safe_off("Invalid setpoint")
             return
+        self._pattern.record(now, SP)
+        SP, changes = self._targets(SP, now)
+        self.target = SP
+        self.outlook = changes[0] if changes else None
         Tout = self._to_float(self.get_state(self.outdoor_temp))
         Tflow = self._to_float(self.get_state(self.flow_temp))
         if Tout is not None and not -50 <= Tout <= 60:
@@ -933,7 +1148,7 @@ class Room(Component):
         self._sensor_ok(T, SP, now)
         self._last_reason = None
         self._finalize_previous(T)
-        self._predictive_tick(T, SP, Tout, Tflow, now)
+        self._predictive_tick(T, SP, Tout, Tflow, now, changes)
 
     # ---------- sensor supervision / fallback / notifications ----------
     def _fmt(self, ts):
@@ -1071,6 +1286,7 @@ class Room(Component):
         self._cold_since = None
         self._notify("cold", None)  # the reading says nothing about the room now
         self._prediction = None
+        self.ceiling = self.outlook = None  # no heating ahead without a reading
         duty = self._fallback_tick(reason, SP, Tout, Tflow, now)
         if now - self._sensor_bad_since < self.notify_sensor_delay:
             return
@@ -1286,8 +1502,10 @@ class Room(Component):
             self._thermal_last_save = now
         return fb["duty"]
 
-    def _predictive_tick(self, T, SP, Tout, Tflow, now):
+    def _predictive_tick(self, T, SP, Tout, Tflow, now, changes=()):
         thermal = self._thermal
+        # A room may be heated towards a setpoint that is due within the horizon.
+        ceiling = self.ceiling = max([SP] + [value for _, value in changes])
         # Readings older than the soft limit only train the model while it agrees
         # with them (a freeze must not be learnt before it is detected).
         fresh = (
@@ -1300,10 +1518,21 @@ class Room(Component):
             manager = self.get_app(self.manager_app)
             if manager is None:
                 raise RuntimeError("Heating manager unavailable")
+            manager.note_need(
+                self.valve_switch, SP - T >= 0.1, 2 * self.control_seconds + 60
+            )
             status = manager.get_heat_status(self.valve_switch)
+            # Far below the setpoint the valve stays open instead of pausing
+            # after every pulse, unless another room waits for the manifold.
+            behind = (
+                ceiling - T >= self.RECOVERY_DEFICIT
+                and self.max_duty >= 0.9
+                and not status.get("contended")
+            )
             status = dict(
                 status,
-                can_extend=self.pulse_extension and bool(status.get("can_extend")),
+                can_extend=bool(status.get("can_extend"))
+                and (self.pulse_extension or behind),
             )
             maximum = min(
                 status["max_effective"],
@@ -1312,7 +1541,7 @@ class Room(Component):
             )
             if self.eff_max > 0:
                 maximum = min(maximum, self.eff_max)
-            suppress = status["state"] not in ("on", "off") or T >= SP + 0.05
+            suppress = status["state"] not in ("on", "off") or T >= ceiling + 0.05
             plan = thermal.plan(
                 T,
                 SP,
@@ -1321,13 +1550,16 @@ class Room(Component):
                 now,
                 status,
                 maximum,
-                self.prediction_minutes,
+                max(self.prediction_minutes, self.LOOKAHEAD // 60)
+                if changes
+                else self.prediction_minutes,
                 stop_first=suppress,
+                changes=changes,
             )
             eff = plan["effective_seconds"]
             if suppress:
                 eff = 0
-            force_off = T >= SP + self.band
+            force_off = T >= ceiling + self.band
             # Cold predicted rooms get priority; no unconditional full-duty HOLD.
             deficit = max(0, SP - T, SP - min(plan["wait_forecast"][:3]))
             if not self._send_request(

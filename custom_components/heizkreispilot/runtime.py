@@ -322,10 +322,15 @@ class Runtime:
             target = intent.get("attributes", {}).get("temperature")
             if target is None or not 5 <= target <= 35:
                 raise ValueError("Invalid target")
+            # Heating ahead of an expected rise may pass the present setpoint,
+            # never the thermostat range.
+            planner = self.lanes[0].plant.rooms.get(room_key)
+            ahead = getattr(planner, "ceiling", None)
+            limit = max(target, min(35.0, ahead)) if ahead is not None else target
             current = snap.get(room["sensor"], {}).get("state")
             if current not in (None, "unavailable", "unknown") and float(
                 current
-            ) >= target + room.get("band", 0.25):
+            ) >= limit + room.get("band", 0.25):
                 raise ValueError("Room is already warm")
             others = [
                 r["valve"]

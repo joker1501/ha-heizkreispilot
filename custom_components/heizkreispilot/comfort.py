@@ -31,6 +31,11 @@ PROGRAM_PRESETS = ("auto", "schedule", "program")
 STATE_FILE = "comfort.json"
 # A slow thermostat may report an earlier command after a newer one was sent.
 SENT_MEMORY = 900
+# A corrected radiator command follows the room reading. Battery valves move on
+# every new setpoint: seconds between two corrections, and the share of a
+# setpoint step the wanted value must leave the last command by.
+RADIATOR_INTERVAL = 180
+STEP_HOLD = 0.7
 
 
 def presence(rule, states, now, since):
@@ -96,6 +101,7 @@ class ComfortProfiles:
         self.forced = {}
         self.dirty = False
         self.radiator = Radiator(runtime)
+        self.saved_offset = {}
         self.lock = asyncio.Lock()
         self.again = False
         self.pending = None
@@ -131,14 +137,26 @@ class ComfortProfiles:
                 continue
             if minutes and 5 <= value <= 35 and now < until <= now + 60 * minutes:
                 self.override[key] = (value, until)
+        learned = data.get("radiator") if isinstance(data, dict) else None
+        for key, value in (learned if isinstance(learned, dict) else {}).items():
+            if (
+                self.rules.get(key, {}).get("radiator")
+                and isinstance(value, (int, float))
+                and abs(value) <= 2
+            ):
+                self.radiator.offset[key] = self.saved_offset[key] = float(value)
 
     async def save(self):
         self.dirty = False
         path = self.rt.root / STATE_FILE
+        self.saved_offset = {
+            k: v for k, v in self.radiator.offset.items() if k in self.rules
+        }
         data = {
             "override": {
                 k: {"value": v, "until": u} for k, (v, u) in self.override.items()
-            }
+            },
+            "radiator": self.saved_offset,
         }
 
         def write():
@@ -443,13 +461,16 @@ class ComfortProfiles:
             self.observe(key, rule, state)
             phase, target, details = self.native_target(key, rule)
             report.update(phase=phase, **details)
-        report["target_celsius"] = target
+        report["target_celsius"] = nominal = target
         radiator = rule.get("radiator")
         if radiator:
             target, diagnostic = await self.radiator.evaluate(
-                radiator, state, target, report["phase"]
+                radiator, state, target, report["phase"], key
             )
             report.update(diagnostic)
+            learned = self.radiator.offset.get(key, 0.0)
+            if abs(learned - self.saved_offset.get(key, 0.0)) >= 0.1:
+                self.dirty = True  # keep the learned offset across a restart
             if diagnostic["radiator_control"] in ("paused", "sensor_switch"):
                 self.last.pop(key, None)
                 return dict(report, output="paused")
@@ -472,11 +493,24 @@ class ComfortProfiles:
         elif not minimum <= value <= maximum:
             return dict(report, output="outside_device_range")
         step = attrs.get("target_temp_step")
+        context = None
+        if radiator:
+            context = (report["phase"], report["radiator_control"], nominal)
         if isinstance(step, (float, int)) and step > 0:
             base = attrs.get("min_temp", 0)
+            wanted = value
             value = round(base + round((value - base) / step) * step, 4)
             if radiator:
                 value = max(minimum, min(maximum, value))
+                held = self.last.get(key, (None, 0))[0]
+                if (
+                    held is not None
+                    and self.last_phase.get(key) == context
+                    and minimum <= held <= maximum
+                    and abs(wanted - held) < STEP_HOLD * step
+                ):
+                    # A value hovering between two steps keeps the last command.
+                    value = held
         if radiator:
             report["radiator_command_celsius"] = round(
                 TemperatureConverter.convert(value, unit, UnitOfTemperature.CELSIUS), 2
@@ -488,19 +522,14 @@ class ComfortProfiles:
             previous, when = self.last.get(key, (None, 0))
             now = time.monotonic()
             if radiator:
-                last_phase = self.last_phase.get(key)
-                bypass = (
-                    report["phase"] == "window"
-                    or report["radiator_control"] == "fallback"
-                )
+                # A new setpoint, reason or control mode is sent at once.
                 if (
                     previous != value
-                    and last_phase == (report["phase"], report["radiator_control"])
-                    and not bypass
-                    and now - when < 60
+                    and self.last_phase.get(key) == context
+                    and now - when < RADIATOR_INTERVAL
                 ):
                     return dict(report, output="rate_limited")
-                self.last_phase[key] = (report["phase"], report["radiator_control"])
+                self.last_phase[key] = context
             if previous != value or now - when >= 120:
                 self.last[key] = value, now
                 self.sent[key] = [

@@ -75,6 +75,11 @@ class PressurePump(Component):
         # Bluetooth drops every few minutes for ~1 min; a write in such a moment is lost.
         self.verify_timeout = int(a.get("verify_timeout_seconds", 150))
         self.fail_alarm = int(a.get("write_fail_alarm", 5))
+        # A valve without feedback pauses the control only this long. After that
+        # the head follows the valves that still report, so one dead actuator
+        # cannot pin the pump to an old setpoint for days.
+        self.uncertain_hold = int(a.get("uncertain_hold_seconds", 600))
+        self._uncertain_since = None
         self.fail_backoff = int(a.get("write_fail_backoff_seconds", 900))
 
         now = time.time()
@@ -239,13 +244,18 @@ class PressurePump(Component):
         self._resync_valves(now)
         d = self.target_head(now)
         pump = self._pump_state()
-        uncertain = any(self._state(v) not in ("on", "off") for v in self.valves)
-        decision = (
-            "wartet auf Ventilrückmeldung"
-            if uncertain
-            else self._decide(now, d["target"], pump, d.get("cap"))
-        )
-        self.summary = dict(decision=decision, feedback=pump, **d)
+        silent = [v for v in self.valves if self._state(v) not in ("on", "off")]
+        if not silent:
+            self._uncertain_since = None
+        elif self._uncertain_since is None:
+            self._uncertain_since = now
+        if silent and now - self._uncertain_since < self.uncertain_hold:
+            decision = "wartet auf Ventilrückmeldung"
+        else:
+            decision = self._decide(now, d["target"], pump, d.get("cap"))
+            if silent:
+                decision += f" (ohne {len(silent)} Ventil(e) ohne Rückmeldung)"
+        self.summary = dict(decision=decision, feedback=pump, n_silent=len(silent), **d)
         self._write_log(now, d, pump, decision)
         if d["target"] != self._last_target:
             self.log(

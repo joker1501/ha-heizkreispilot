@@ -13,6 +13,7 @@ except ImportError:
 from homeassistant import config_entries
 from homeassistant.components.file_upload import process_uploaded_file
 from homeassistant.core import callback
+from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector as sel
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util.unit_conversion import TemperatureConverter
@@ -122,22 +123,60 @@ def labels(items):
     return [{"value": key, "label": item["name"]} for key, item in items.items()]
 
 
-def form(handler, step, fields, defaults=None, error=None, details=None):
+def build(fields, defaults, folded=False):
+    """Schema from (key, selector, required) rows.
+
+    A row (key, [rows], collapsed) is a section: the dialog shows it folded, so
+    rarely changed settings stay out of the way. Defaults are looked up flat."""
     schema = {}
-    defaults = defaults or {}
-    for key, field, required in fields:
-        marker = vol.Required if required else vol.Optional
-        if key in defaults and defaults[key] not in ("", None):
+    for key, field, flag in fields:
+        if isinstance(field, list):
+            schema[vol.Required(key)] = section(
+                vol.Schema(build(field, defaults, True)), {"collapsed": bool(flag)}
+            )
+            continue
+        marker = vol.Required if flag else vol.Optional
+        if folded and flag and defaults.get(key) not in ("", None):
+            # A required value nobody unfolded still arrives with its default.
+            schema[marker(key, default=defaults[key])] = field
+        elif key in defaults and defaults[key] not in ("", None):
             # suggested_value also allows optional entity selectors to be cleared
             schema[marker(key, description={"suggested_value": defaults[key]})] = field
         else:
             schema[marker(key)] = field
+    return schema
+
+
+def flat(user_input):
+    """Values of a dialog without its section grouping."""
+    result = {}
+    for key, value in user_input.items():
+        if isinstance(value, dict):
+            result.update(value)
+        else:
+            result[key] = value
+    return result
+
+
+def form(handler, step, fields, defaults=None, error=None, details=None):
     return handler.async_show_form(
         step_id=step,
-        data_schema=vol.Schema(schema),
+        data_schema=vol.Schema(build(fields, defaults or {})),
         errors={"base": error} if error else {},
         description_placeholders={"detail": details or ""},
     )
+
+
+# Room settings that rarely need a change; the dialog folds them away.
+ROOM_ADVANCED = {
+    "driver": "auto",
+    "delay": 180,
+    "band": 0.25,
+    "max_duty": 0.9,
+    "lookahead": True,
+    "extend": False,
+}
+DRIVERS = ("auto", "switch", "homematic")
 
 
 class Setup(config_entries.ConfigFlow, domain=DOMAIN):
@@ -217,27 +256,23 @@ class Options(config_entries.OptionsFlow):
         )
 
     async def async_step_init(self, user_input=None):
-        options = ["comfort_menu", "operation"]
+        options = ["comfort_menu", "environment", "operation"]
         if not self.active:
-            options += ["environment", "circuit"]
-            if self.profile["circuits"]:
-                options += ["room", "migrate", "pump_type", "edit", "remove"]
+            options.insert(0, "plant_menu")
         return self.async_show_menu(step_id="init", menu_options=options)
+
+    async def async_step_plant_menu(self, user_input=None):
+        options = ["circuit"]
+        if self.profile["circuits"]:
+            options = ["room", "circuit", "pump_type", "migrate", "edit", "remove"]
+        return self.async_show_menu(step_id="plant_menu", menu_options=options)
 
     async def async_step_comfort_menu(self, user_input=None):
         options = ["comfort_add"]
+        if self.profile.get("comfort"):
+            options.insert(0, "comfort_pick")
         if not self.active:
             options.append("comfort_import")
-        if self.profile.get("comfort"):
-            options.extend(
-                [
-                    "comfort_edit",
-                    "comfort_rules_pick",
-                    "comfort_slots_pick",
-                    "comfort_radiator_pick",
-                    "comfort_remove",
-                ]
-            )
         return self.async_show_menu(step_id="comfort_menu", menu_options=options)
 
     async def async_step_comfort_import(self, user_input=None):
@@ -301,22 +336,39 @@ class Options(config_entries.OptionsFlow):
         ]
         return form(self, step, [("item", choice(options), True)])
 
-    async def async_step_comfort_edit(self, user_input=None):
-        if user_input is None:
-            return self.comfort_picker("comfort_edit")
-        self.key = user_input["item"]
-        return await self.async_step_comfort()
+    async def async_step_comfort_pick(self, user_input=None):
+        profiles = self.profile["comfort"]
+        if user_input is None and len(profiles) > 1:
+            return self.comfort_picker("comfort_pick")
+        self.key = user_input["item"] if user_input else next(iter(profiles))
+        return await self.async_step_comfort_profile()
 
-    async def async_step_comfort_rules_pick(self, user_input=None):
-        if user_input is None:
-            return self.comfort_picker("comfort_rules_pick")
-        self.key = user_input["item"]
-        return await self.async_step_comfort_rules()
+    async def async_step_comfort_profile(self, user_input=None):
+        """Everything about one profile in one place."""
+        rule = self.profile["comfort"][self.key]
+        options = ["comfort"]
+        if not rule.get("reference"):
+            options += ["comfort_slots_open", "comfort_rules"]
+        row = er.async_get(self.hass).async_get(rule["target"])
+        if rule.get("reference") != rule["target"] and not (
+            row and row.platform == DOMAIN
+        ):
+            options.append("comfort_radiator")
+        options.append("comfort_confirm")
+        return self.async_show_menu(
+            step_id="comfort_profile",
+            menu_options=options,
+            description_placeholders={
+                "name": rule["name"],
+                "detail": f"{rule['target']} · {rule['home']:.1f} °C",
+            },
+        )
 
     async def async_step_comfort_rules(self, user_input=None):
         item = self.profile["comfort"][self.key]
         error = None
         if user_input is not None:
+            user_input = flat(user_input)
             data = deepcopy(dict(self.profile))
             rule = {k: v for k, v in item.items() if k not in EXTRA_FIELDS}
             groups = {
@@ -346,32 +398,80 @@ class Options(config_entries.OptionsFlow):
             except ValueError as exc:
                 error = str(exc)
         signal = entity(*SIGNAL_DOMAINS)
+        current = user_input if user_input is not None else item
+
+        def group(key, lead, rows):
+            # Open what is in use, fold the rest.
+            return (key, rows, not current.get(lead))
+
         fields = [
-            ("home_signal", signal, False),
-            ("away", number(5, 35, 0.1), False),
-            ("delay", number(0, 1440), False),
-            ("guest", signal, False),
-            ("schedule", entity("schedule"), False),
-            ("scheduled", number(5, 35, 0.1), False),
-            ("manual", signal, False),
-            ("manual_value", entity("input_number", "number"), False),
-            ("device", signal, False),
-            ("device_temp", number(5, 35, 0.1), False),
-            ("device_start", str, False),
-            ("device_end", str, False),
-            ("boost", signal, False),
-            ("boost_temp", number(5, 35, 0.1), False),
-            ("boost_minutes", number(1, 240), False),
-            (
-                "windows",
-                sel.EntitySelector(
-                    sel.EntitySelectorConfig(domain="binary_sensor", multiple=True)
-                ),
-                False,
+            group(
+                "presence",
+                "home_signal",
+                [
+                    ("home_signal", signal, False),
+                    ("away", number(5, 35, 0.1), False),
+                    ("delay", number(0, 1440), False),
+                    ("guest", signal, False),
+                ],
             ),
-            ("window_temp", number(5, 35, 0.1), False),
-            ("window_minutes", number(0, 30), False),
-            ("override_minutes", number(0, 1440), False),
+            group(
+                "windows",
+                "windows",
+                [
+                    (
+                        "windows",
+                        sel.EntitySelector(
+                            sel.EntitySelectorConfig(
+                                domain="binary_sensor", multiple=True
+                            )
+                        ),
+                        False,
+                    ),
+                    ("window_temp", number(5, 35, 0.1), False),
+                    ("window_minutes", number(0, 30), False),
+                ],
+            ),
+            group(
+                "boost",
+                "boost",
+                [
+                    ("boost", signal, False),
+                    ("boost_temp", number(5, 35, 0.1), False),
+                    ("boost_minutes", number(1, 240), False),
+                ],
+            ),
+            group(
+                "device",
+                "device",
+                [
+                    ("device", signal, False),
+                    ("device_temp", number(5, 35, 0.1), False),
+                    ("device_start", str, False),
+                    ("device_end", str, False),
+                ],
+            ),
+            group(
+                "schedule",
+                "schedule",
+                [
+                    ("schedule", entity("schedule"), False),
+                    ("scheduled", number(5, 35, 0.1), False),
+                ],
+            ),
+            group(
+                "manual",
+                "manual",
+                [
+                    ("manual", signal, False),
+                    ("manual_value", entity("input_number", "number"), False),
+                ],
+            ),
+            group(
+                "override",
+                "override_minutes",
+                [("override_minutes", number(0, 1440), False)],
+            ),
         ]
         return form(
             self,
@@ -395,17 +495,12 @@ class Options(config_entries.OptionsFlow):
             item["name"],
         )
 
-    async def async_step_comfort_radiator_pick(self, user_input=None):
-        if user_input is None:
-            return self.comfort_picker("comfort_radiator_pick")
-        self.key = user_input["item"]
-        return await self.async_step_comfort_radiator()
-
     async def async_step_comfort_radiator(self, user_input=None):
         item = self.profile["comfort"][self.key]
         defaults = {"band": 0.25, "limit": 3, "timeout": 60, **item.get("radiator", {})}
         error = None
         if user_input is not None:
+            user_input = flat(user_input)
             data = deepcopy(dict(self.profile))
             rule = data["comfort"][self.key]
             if user_input.get("sensor"):
@@ -421,11 +516,23 @@ class Options(config_entries.OptionsFlow):
                 error = str(exc)
         fields = [
             ("sensor", entity("sensor"), False),
-            ("band", number(0.1, 1, 0.05), False),
-            ("limit", number(0.5, 5, 0.5), False),
-            ("timeout", number(10, 180), False),
-            ("input", entity("number"), False),
-            ("selector", entity("select"), False),
+            (
+                "aqara",
+                [
+                    ("input", entity("number"), False),
+                    ("selector", entity("select"), False),
+                ],
+                not (user_input or defaults).get("input"),
+            ),
+            (
+                "advanced",
+                [
+                    ("band", number(0.1, 1, 0.05), False),
+                    ("limit", number(0.5, 5, 0.5), False),
+                    ("timeout", number(10, 180), False),
+                ],
+                True,
+            ),
         ]
         return form(
             self,
@@ -436,10 +543,7 @@ class Options(config_entries.OptionsFlow):
             item["name"],
         )
 
-    async def async_step_comfort_slots_pick(self, user_input=None):
-        if user_input is None:
-            return self.comfort_picker("comfort_slots_pick")
-        self.key = user_input["item"]
+    async def async_step_comfort_slots_open(self, user_input=None):
         self.slots = deepcopy(self.profile["comfort"][self.key].get("slots", []))
         return await self.async_step_comfort_slots()
 
@@ -551,12 +655,6 @@ class Options(config_entries.OptionsFlow):
                 else "invalid_profile"
             )
 
-    async def async_step_comfort_remove(self, user_input=None):
-        if user_input is None:
-            return self.comfort_picker("comfort_remove")
-        self.key = user_input["item"]
-        return await self.async_step_comfort_confirm()
-
     async def async_step_comfort_confirm(self, user_input=None):
         if user_input and user_input.get("confirm"):
             data = deepcopy(dict(self.profile))
@@ -580,6 +678,7 @@ class Options(config_entries.OptionsFlow):
         }
         error = None
         if user_input is not None:
+            user_input = flat(user_input)
             data = deepcopy(dict(self.profile))
             rule = {
                 **{
@@ -605,7 +704,6 @@ class Options(config_entries.OptionsFlow):
             ("name", str, True),
             ("target", entity("climate"), True),
             ("home", number(5, 35, 0.1), True),
-            ("reference", entity("climate"), False),
             (
                 "people",
                 sel.EntitySelector(
@@ -615,7 +713,18 @@ class Options(config_entries.OptionsFlow):
             ),
             ("away", number(5, 35, 0.1), False),
             ("delay", number(0, 1440), False),
-            ("device_program", translated(DEVICE_PROGRAM, "device_program"), False),
+            (
+                "advanced",
+                [
+                    ("reference", entity("climate"), False),
+                    (
+                        "device_program",
+                        translated(DEVICE_PROGRAM, "device_program"),
+                        False,
+                    ),
+                ],
+                not (user_input or defaults).get("reference"),
+            ),
         ]
         return form(self, "comfort", fields, user_input or defaults, error)
 
@@ -672,21 +781,58 @@ class Options(config_entries.OptionsFlow):
         )
 
     async def async_step_environment(self, user_input=None):
+        """Shared sensors and the night setback of the heat source."""
         error = None
         if user_input is not None:
+            user_input = flat(user_input)
             data = deepcopy(dict(self.profile))
-            for field in ("outdoor", "flow"):
+            for field in ("outdoor", "flow", "setback"):
                 data.pop(field, None)
-            data.update(user_input)
+            for field in ("outdoor", "flow"):
+                if user_input.get(field):
+                    data[field] = user_input[field]
+            if user_input.get("setback_delta"):
+                data["setback"] = {
+                    "start": str(user_input.get("setback_start", ""))[:5],
+                    "end": str(user_input.get("setback_end", ""))[:5],
+                    "delta": float(user_input["setback_delta"]),
+                }
+            # The setback is a setpoint rule. New sensors are a new binding and
+            # are checked in observation first.
+            same = all(data.get(f) == self.profile.get(f) for f in ("outdoor", "flow"))
             try:
-                return self.save(data)
+                return self.save(data, self.active and same)
             except ValueError as exc:
                 error = str(exc)
+        night = self.profile.get("setback", {})
+        defaults = {
+            "outdoor": self.profile.get("outdoor"),
+            "flow": self.profile.get("flow"),
+            "setback_start": night.get("start", "21:00") + ":00",
+            "setback_end": night.get("end", "05:00") + ":00",
+            "setback_delta": night.get("delta", 0),
+        }
+        fields = [
+            (
+                "setback",
+                [
+                    ("setback_delta", number(0, 10, 0.1), True),
+                    ("setback_start", sel.TimeSelector(), True),
+                    ("setback_end", sel.TimeSelector(), True),
+                ],
+                False,
+            ),
+            (
+                "sensors",
+                [(k, entity("sensor"), False) for k in ("outdoor", "flow")],
+                False,
+            ),
+        ]
         return form(
             self,
             "environment",
-            [(k, entity("sensor"), False) for k in ("outdoor", "flow")],
-            user_input if user_input is not None else self.profile,
+            fields,
+            user_input if user_input is not None else defaults,
             error,
         )
 
@@ -733,50 +879,62 @@ class Options(config_entries.OptionsFlow):
             error,
         )
 
-    async def async_step_room(self, user_input=None):
-        item = self.item("rooms")
-        error = None
-        if user_input is not None:
-            try:
-                return self.commit(
-                    "rooms", dict(user_input, delay=int(user_input["delay"]))
-                )
-            except ValueError as exc:
-                error = str(exc)
-        fields = [
+    def room_fields(self, setpoint=False):
+        extra = (
+            ("setpoint", number(5, 35, 0.1), False)
+            if setpoint
+            else ("source", entity("climate"), False)
+        )
+        return [
             ("name", str, True),
             ("circuit", choice(labels(self.profile["circuits"])), True),
             ("sensor", entity("sensor"), True),
             ("valve", entity("switch"), True),
+            extra,
             (
-                "driver",
-                choice(
-                    [
-                        {"value": "switch", "label": "Switch"},
-                        {"value": "homematic", "label": "Homematic IP Local (ON_TIME)"},
-                    ]
-                ),
+                "advanced",
+                [
+                    ("driver", translated(DRIVERS, "driver"), True),
+                    ("delay", number(30, 600), True),
+                    ("band", number(0.05, 2, 0.05), True),
+                    ("max_duty", number(0.5, 1, 0.05), True),
+                    ("lookahead", bool, True),
+                    ("extend", bool, True),
+                ],
                 True,
             ),
-            ("source", entity("climate"), False),
-            ("delay", number(30, 600), True),
-            ("band", number(0.05, 2, 0.05), True),
-            ("max_duty", number(0.5, 1, 0.05), True),
-            ("extend", bool, True),
         ]
+
+    def room_values(self, user_input, item):
+        """Dialog values with the folded settings filled in."""
+        values = {
+            **ROOM_ADVANCED,
+            **{k: item[k] for k in ROOM_ADVANCED if k in item},
+            **flat(user_input),
+        }
+        values["delay"] = int(values["delay"])
+        if values["driver"] == "auto":
+            # Homematic IP Local switches carry a hardware timer.
+            row = er.async_get(self.hass).async_get(values.get("valve") or "")
+            values["driver"] = (
+                "homematic" if row and row.platform == "homematicip_local" else "switch"
+            )
+        return values
+
+    async def async_step_room(self, user_input=None):
+        item = self.item("rooms")
+        error = None
+        if user_input is not None:
+            user_input = flat(user_input)
+            try:
+                return self.commit("rooms", self.room_values(user_input, item))
+            except ValueError as exc:
+                error = str(exc)
         return form(
             self,
             "room",
-            fields,
-            user_input
-            or {
-                "delay": 180,
-                "band": 0.25,
-                "max_duty": 0.9,
-                "extend": False,
-                "driver": "switch",
-                **item,
-            },
+            self.room_fields(),
+            user_input or {**ROOM_ADVANCED, **item},
             error,
         )
 
@@ -806,12 +964,9 @@ class Options(config_entries.OptionsFlow):
         state = self.hass.states.get(self.legacy)
         registry = er.async_get(self.hass).async_get(switch)
         defaults = {
+            **ROOM_ADVANCED,
             "name": state.attributes.get("friendly_name", self.legacy),
             "circuit": next(iter(self.profile["circuits"])),
-            "delay": 180,
-            "band": 0.25,
-            "max_duty": 0.9,
-            "extend": False,
             "driver": "homematic"
             if registry and registry.platform == "homematicip_local"
             else "switch",
@@ -833,7 +988,8 @@ class Options(config_entries.OptionsFlow):
         room, defaults = self.legacy_defaults()
         error = None
         if user_input is not None:
-            values = dict(user_input, delay=int(user_input["delay"]))
+            user_input = flat(user_input)
+            values = self.room_values(user_input, room)
             try:
                 result = self.commit("rooms", values)
             except ValueError as exc:
@@ -858,29 +1014,13 @@ class Options(config_entries.OptionsFlow):
                             blocking=True,
                         )
                 return result
-        fields = [
-            ("name", str, True),
-            ("circuit", choice(labels(self.profile["circuits"])), True),
-            ("sensor", entity("sensor"), True),
-            ("valve", entity("switch"), True),
-            (
-                "driver",
-                choice(
-                    [
-                        {"value": "switch", "label": "Switch"},
-                        {"value": "homematic", "label": "Homematic IP Local (ON_TIME)"},
-                    ]
-                ),
-                True,
-            ),
-            ("setpoint", number(5, 35, 0.1), False),
-            ("delay", number(30, 600), True),
-            ("band", number(0.05, 2, 0.05), True),
-            ("max_duty", number(0.5, 1, 0.05), True),
-            ("extend", bool, True),
-        ]
         return form(
-            self, "migrate_room", fields, user_input or defaults, error, self.legacy
+            self,
+            "migrate_room",
+            self.room_fields(setpoint=True),
+            user_input or defaults,
+            error,
+            self.legacy,
         )
 
     def keep_history(self, old, new):
@@ -916,37 +1056,6 @@ class Options(config_entries.OptionsFlow):
         item = self.item("pumps")
         kind = self.pump_kind or item["kind"]
         error = None
-        if user_input is not None:
-            try:
-                return self.commit(
-                    "pumps", dict(user_input, kind=kind, delay=int(user_input["delay"]))
-                )
-            except ValueError as exc:
-                error = str(exc)
-        fields = [
-            ("name", str, True),
-            ("circuits", choice(labels(self.profile["circuits"]), True), True),
-            ("entity", entity("switch" if kind == "relay" else "number"), True),
-            ("delay", number(0, 900), True),
-        ]
-        if kind == "pressure":
-            fields += [
-                (k, entity("sensor", "select"), True) for k in ("mode", "control")
-            ]
-            fields += [(k, str, True) for k in ("mode_value", "control_value")]
-            fields += [
-                (k, number(0.1, 50, 0.1), True)
-                for k in ("head_min", "head_max", "night_head_max")
-            ]
-            fields += [
-                ("head_per_valve", number(0, 5, 0.1), True),
-                ("night_start", str, True),
-                ("night_end", str, True),
-            ]
-            fields += [
-                ("measured_" + k, entity("sensor"), False)
-                for k in ("head", "flow", "power", "rpm")
-            ]
         defaults = dict(
             delay=180,
             mode_value="Normal",
@@ -958,6 +1067,52 @@ class Options(config_entries.OptionsFlow):
             night_start="21:30",
             night_end="05:00",
         )
+        if user_input is not None:
+            user_input = flat(user_input)
+            delay = int(user_input.get("delay", item.get("delay", defaults["delay"])))
+            try:
+                return self.commit("pumps", dict(user_input, kind=kind, delay=delay))
+            except ValueError as exc:
+                error = str(exc)
+        fields = [
+            ("name", str, True),
+            ("circuits", choice(labels(self.profile["circuits"]), True), True),
+            ("entity", entity("switch" if kind == "relay" else "number"), True),
+        ]
+        if kind == "pressure":
+            fields += [
+                ("mode", entity("sensor", "select"), True),
+                ("mode_value", str, True),
+                ("control", entity("sensor", "select"), True),
+                ("control_value", str, True),
+                (
+                    "head",
+                    [
+                        ("head_min", number(0.1, 50, 0.1), True),
+                        ("head_max", number(0.1, 50, 0.1), True),
+                        ("head_per_valve", number(0, 5, 0.1), True),
+                    ],
+                    False,
+                ),
+                (
+                    "night",
+                    [
+                        ("night_start", str, True),
+                        ("night_end", str, True),
+                        ("night_head_max", number(0.1, 50, 0.1), True),
+                    ],
+                    False,
+                ),
+                (
+                    "measured",
+                    [
+                        ("measured_" + k, entity("sensor"), False)
+                        for k in ("head", "flow", "power", "rpm")
+                    ],
+                    True,
+                ),
+            ]
+        fields.append(("advanced", [("delay", number(0, 900), True)], True))
         return form(self, "pump", fields, user_input or {**defaults, **item}, error)
 
     def pick(self, step, error=None):

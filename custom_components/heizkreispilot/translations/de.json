@@ -21,17 +21,12 @@
   "options": {
     "step": {
       "init": {
-        "title": "Anlage konfigurieren",
+        "title": "HeizkreisPilot einrichten",
         "menu_options": {
-          "operation": "Betriebsart wechseln",
-          "environment": "Außen- und Vorlaufsensor wählen",
-          "circuit": "Heizkreis hinzufügen",
-          "room": "Raum hinzufügen",
-          "edit": "Eintrag bearbeiten",
-          "remove": "Eintrag entfernen",
-          "comfort_menu": "Raumtemperaturen & Anwesenheit",
-          "migrate": "Raum vom alten Thermostat übernehmen",
-          "pump_type": "Pumpe hinzufügen"
+          "plant_menu": "Anlage: Räume, Heizkreise & Pumpen",
+          "comfort_menu": "Raumtemperaturen & Zeitfenster",
+          "environment": "Heizung: Nachtabsenkung & Sensoren",
+          "operation": "Betriebsart: Beobachten oder aktiv regeln"
         }
       },
       "operation": {
@@ -43,11 +38,26 @@
         }
       },
       "environment": {
-        "title": "Gemeinsame Temperatursensoren",
-        "description": "Außen- und Vorlauftemperatur verbessern die Prognose und ermöglichen das Lernen der Wärmeverluste.",
-        "data": {
-          "outdoor": "Außentemperatur",
-          "flow": "Vorlauftemperatur"
+        "title": "Heizung: Nachtabsenkung & Sensoren",
+        "description": "Senkt deine Heizung nachts selbst ab (z. B. von 24 auf 23 °C), trage das hier ein. HeizkreisPilot regelt die Fußbodenräume in dieser Zeit auf den abgesenkten Wert und plant den Wechsel voraus: vor Beginn keine Wärme mehr, die erst danach ankäme, und rechtzeitig vor dem Ende wieder aufheizen.",
+        "sections": {
+          "setback": {
+            "name": "Nachtabsenkung der Heizung",
+            "description": "0 °C schaltet die Nachtabsenkung aus.",
+            "data": {
+              "setback_delta": "Absenkung in °C (0 = keine)",
+              "setback_start": "Beginn",
+              "setback_end": "Ende"
+            }
+          },
+          "sensors": {
+            "name": "Gemeinsame Temperatursensoren",
+            "description": "Außen- und Vorlauftemperatur verbessern die Prognose. Ein geänderter Sensor schaltet zur Kontrolle zurück in den Beobachtungsmodus.",
+            "data": {
+              "outdoor": "Außentemperatur",
+              "flow": "Vorlauftemperatur"
+            }
+          }
         }
       },
       "circuit": {
@@ -60,18 +70,31 @@
       },
       "room": {
         "title": "Raum",
-        "description": "Lasse den vorhandenen Thermostat frei, um einen neuen HA-Thermostat anzulegen. Ein vorhandener Thermostat muss als reine Sollwertquelle dienen.",
+        "description": "Vier Angaben genügen: Name, Heizkreis, Raumfühler und Ventil. Ohne vorhandenen Thermostat legt HeizkreisPilot einen eigenen an.",
         "data": {
           "name": "Name",
           "circuit": "Heizkreis",
           "sensor": "Raumtemperatursensor",
           "valve": "Ventil (Ein = öffnet)",
-          "driver": "Ventilansteuerung",
-          "source": "Vorhandener Thermostat als Sollwertquelle (optional)",
-          "delay": "Ventilöffnungszeit in Sekunden",
-          "band": "Abschaltgrenze über Soll in °C",
-          "max_duty": "Maximaler Heizanteil pro Fenster (0,5–1,0)",
-          "extend": "Laufenden Impuls bei anhaltendem Bedarf verlängern"
+          "source": "Vorhandener Thermostat als Sollwertquelle (optional)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Erweitert",
+            "description": "Die Voreinstellungen passen für übliche thermische Stellantriebe.",
+            "data": {
+              "driver": "Ventilansteuerung",
+              "delay": "Ventilöffnungszeit in Sekunden",
+              "band": "Abschaltgrenze über Soll in °C",
+              "max_duty": "Maximaler Heizanteil pro Fenster (0,5–1,0)",
+              "lookahead": "Sollwertwechsel vorausplanen (Nachtabsenkung, wiederkehrende Zeiten)",
+              "extend": "Ventil auch ohne Rückstand durchgehend offen halten"
+            },
+            "data_description": {
+              "lookahead": "Heizt rechtzeitig vor einem erwarteten Anstieg vor und spart Wärme vor einer Absenkung.",
+              "extend": "Bei großem Rückstand bleibt das Ventil ohnehin offen, solange kein anderer Raum am Verteiler wartet."
+            }
+          }
         }
       },
       "pump_type": {
@@ -88,21 +111,43 @@
           "name": "Name",
           "circuits": "Versorgte Heizkreise",
           "entity": "Pumpenschalter bzw. Soll-Förderhöhe (m)",
-          "delay": "Ventilöffnungszeit in Sekunden",
           "mode": "Sensor für Betriebsart",
           "control": "Sensor für Regelungsart",
           "mode_value": "Erlaubte Betriebsart (genauer HA-Zustand)",
-          "control_value": "Erlaubte Regelungsart (genauer HA-Zustand)",
-          "head_min": "Minimale Förderhöhe (m)",
-          "head_max": "Maximale Förderhöhe (m)",
-          "night_head_max": "Maximale Förderhöhe nachts (m)",
-          "head_per_valve": "Zusätzliche Förderhöhe je offenem Ventil (m)",
-          "night_start": "Nachtbeginn (HH:MM)",
-          "night_end": "Nachtende (HH:MM)",
-          "measured_head": "Ist-Förderhöhe (optional)",
-          "measured_flow": "Volumenstrom (optional)",
-          "measured_power": "Leistungsaufnahme (optional)",
-          "measured_rpm": "Drehzahl (optional)"
+          "control_value": "Erlaubte Regelungsart (genauer HA-Zustand)"
+        },
+        "sections": {
+          "head": {
+            "name": "Förderhöhe",
+            "data": {
+              "head_min": "Minimale Förderhöhe (m)",
+              "head_max": "Maximale Förderhöhe (m)",
+              "head_per_valve": "Zusätzliche Förderhöhe je offenem Ventil (m)"
+            }
+          },
+          "night": {
+            "name": "Nachtbetrieb der Pumpe",
+            "data": {
+              "night_start": "Nachtbeginn (HH:MM)",
+              "night_end": "Nachtende (HH:MM)",
+              "night_head_max": "Maximale Förderhöhe nachts (m)"
+            }
+          },
+          "measured": {
+            "name": "Messwerte (optional)",
+            "data": {
+              "measured_head": "Ist-Förderhöhe",
+              "measured_flow": "Volumenstrom",
+              "measured_power": "Leistungsaufnahme",
+              "measured_rpm": "Drehzahl"
+            }
+          },
+          "advanced": {
+            "name": "Erweitert",
+            "data": {
+              "delay": "Ventilöffnungszeit in Sekunden"
+            }
+          }
         }
       },
       "edit": {
@@ -120,48 +165,40 @@
         }
       },
       "comfort_menu": {
-        "title": "Raumtemperaturen & Anwesenheit",
+        "title": "Raumtemperaturen & Zeitfenster",
         "menu_options": {
-          "comfort_add": "Profil anlegen",
-          "comfort_edit": "Raumprofil bearbeiten",
-          "comfort_remove": "Profil entfernen",
-          "comfort_import": "Profile importieren",
-          "comfort_rules_pick": "Geräte, Boost & Fenster bearbeiten",
-          "comfort_slots_pick": "Zeitfenster bearbeiten",
-          "comfort_radiator_pick": "Heizkörperregelung bearbeiten"
-        }
-      },
-      "comfort_edit": {
-        "title": "Raumtemperaturen & Anwesenheit",
-        "data": {
-          "item": "Raum und Thermostat"
-        }
-      },
-      "comfort_remove": {
-        "title": "Raumtemperaturen & Anwesenheit",
-        "data": {
-          "item": "Raum und Thermostat"
+          "comfort_pick": "Profil bearbeiten",
+          "comfort_add": "Neues Profil anlegen",
+          "comfort_import": "Profile importieren"
         }
       },
       "comfort_confirm": {
-        "title": "Raumtemperaturen & Anwesenheit",
+        "title": "Profil entfernen",
         "description": "Profil {detail} entfernen?",
         "data": {
           "confirm": "Entfernen bestätigen"
         }
       },
       "comfort": {
-        "title": "Raumtemperaturen & Anwesenheit",
-        "description": "Für gleichbleibende Temperatur das Personenfeld leer lassen. Bei mehreren Personen genügt eine anwesende Person. Für zwei Heizsysteme im selben Raum je ein Profil anlegen. Für bestehende Zeitpläne den bisherigen Thermostat als Sollwertquelle wählen und Personen leer lassen. Sind Quelle und Ziel identisch, zeigt das Profil den Sollwert nur an.",
+        "title": "Temperaturen & Anwesenheit",
+        "description": "Für gleichbleibende Temperatur das Personenfeld leer lassen. Bei mehreren Personen genügt eine anwesende Person. Für zwei Heizsysteme im selben Raum je ein Profil anlegen.",
         "data": {
           "name": "Profilname",
           "target": "Zu regelnder Thermostat",
           "home": "Zuhause oder konstant (°C)",
           "people": "Personen (optional)",
           "away": "Abwesend (°C)",
-          "delay": "Absenken nach Abwesenheit (Minuten)",
-          "reference": "Vorhandener HA-Zeitplan · Sollwertquelle (optional)",
-          "device_program": "Eigener Wochenplan des Thermostats"
+          "delay": "Absenken nach Abwesenheit (Minuten)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Erweitert: bestehender Zeitplan, Gerätewochenplan",
+            "description": "Für bestehende Zeitpläne den bisherigen Thermostat als Sollwertquelle wählen und Personen leer lassen. Sind Quelle und Ziel identisch, zeigt das Profil den Sollwert nur an.",
+            "data": {
+              "reference": "Vorhandener HA-Zeitplan · Sollwertquelle (optional)",
+              "device_program": "Eigener Wochenplan des Thermostats"
+            }
+          }
         }
       },
       "comfort_import": {
@@ -171,59 +208,92 @@
           "file": "Profildatei (.json)"
         }
       },
-      "comfort_rules_pick": {
-        "title": "Geräte, Boost & Fenster bearbeiten",
-        "data": {
-          "item": "Raum und Thermostat"
-        }
-      },
       "comfort_rules": {
-        "title": "Geräte, Boost & Fenster bearbeiten",
-        "description": "{detail} · Fenster hat Vorrang, danach Boost, Handbetrieb, eine Änderung am Thermostat, Abwesenheit, Gerät und Wochenplan bzw. Zeitfenster. Uhrzeiten als HH:MM; ohne Uhrzeiten gilt das Gerätesignal ganztägig. Eine Änderung am Thermostat wird die angegebenen Minuten gehalten; 0 schaltet das aus.",
-        "data": {
-          "home_signal": "Gemeinsames Zuhause-Signal",
-          "away": "Abwesend (°C)",
-          "delay": "Wartezeit vor Absenkung (Minuten)",
-          "guest": "Gastmodus-Signal",
-          "schedule": "HA-Wochenplan",
-          "scheduled": "Temperatur bei aktivem Wochenplan (°C)",
-          "manual": "Schalter für Handsollwert",
-          "manual_value": "Zahlenhelfer für Handsollwert (°C)",
-          "device": "Gerät oder Komfortsignal",
-          "device_temp": "Komforttemperatur bei Gerät an (°C)",
-          "device_start": "Komfort ab (HH:MM)",
-          "device_end": "Komfort bis (HH:MM)",
-          "boost": "Boost-Auslöser (Aus → Ein)",
-          "boost_temp": "Boost-Temperatur (°C)",
-          "boost_minutes": "Boost-Dauer (Minuten)",
-          "windows": "Fensterkontakte",
-          "window_temp": "Temperatur beim Lüften (°C)",
-          "window_minutes": "Wartezeit bei offenem Fenster (Minuten)",
-          "override_minutes": "Änderung am Thermostat halten (Minuten, 0 = aus)"
-        }
-      },
-      "comfort_radiator_pick": {
-        "title": "Heizkörperregelung bearbeiten",
-        "data": {
-          "item": "Raum und Heizkörper"
+        "title": "Fenster, Boost & weitere Regeln",
+        "description": "{detail} · Fülle nur aus, was du brauchst. Rangfolge: Fenster, Boost, Handbetrieb, Änderung am Thermostat, Abwesenheit, Gerät, Wochenplan bzw. Zeitfenster.",
+        "sections": {
+          "presence": {
+            "name": "Anwesenheit & Gäste",
+            "data": {
+              "home_signal": "Gemeinsames Zuhause-Signal",
+              "away": "Abwesend (°C)",
+              "delay": "Wartezeit vor Absenkung (Minuten)",
+              "guest": "Gastmodus-Signal"
+            }
+          },
+          "windows": {
+            "name": "Fenster",
+            "data": {
+              "windows": "Fensterkontakte",
+              "window_temp": "Temperatur beim Lüften (°C)",
+              "window_minutes": "Wartezeit bei offenem Fenster (Minuten)"
+            }
+          },
+          "boost": {
+            "name": "Zeitboost",
+            "data": {
+              "boost": "Boost-Auslöser (Aus → Ein)",
+              "boost_temp": "Boost-Temperatur (°C)",
+              "boost_minutes": "Boost-Dauer (Minuten)"
+            }
+          },
+          "device": {
+            "name": "Gerätekomfort",
+            "description": "Uhrzeiten als HH:MM; ohne Uhrzeiten gilt das Signal ganztägig.",
+            "data": {
+              "device": "Gerät oder Komfortsignal",
+              "device_temp": "Komforttemperatur bei Gerät an (°C)",
+              "device_start": "Komfort ab (HH:MM)",
+              "device_end": "Komfort bis (HH:MM)"
+            }
+          },
+          "schedule": {
+            "name": "HA-Wochenplan",
+            "description": "Alternative zu den Zeitfenstern des Profils.",
+            "data": {
+              "schedule": "HA-Wochenplan",
+              "scheduled": "Temperatur bei aktivem Wochenplan (°C)"
+            }
+          },
+          "manual": {
+            "name": "Handbetrieb",
+            "data": {
+              "manual": "Schalter für Handsollwert",
+              "manual_value": "Zahlenhelfer für Handsollwert (°C)"
+            }
+          },
+          "override": {
+            "name": "Änderung am Thermostat",
+            "description": "Eine Änderung direkt am Thermostat wird so lange gehalten; 0 schaltet das aus.",
+            "data": {
+              "override_minutes": "Halten in Minuten (0 = aus)"
+            }
+          }
         }
       },
       "comfort_radiator": {
-        "title": "Heizkörperregelung bearbeiten",
-        "description": "{detail} · Wähle den separaten Raumfühler. Ohne Raumfühler ist die Korrektur aus. Die zwei Aqara-Felder nur gemeinsam auswählen.",
+        "title": "Heizkörper nach Raumfühler regeln",
+        "description": "{detail} · Wähle den separaten Raumfühler. HeizkreisPilot gleicht die Abweichung zwischen Thermostatkopf und Raum aus und lernt den verbleibenden Versatz, bis der Raum selbst den Sollwert erreicht. Ohne Raumfühler ist die Korrektur aus.",
         "data": {
-          "sensor": "Raumtemperaturfühler",
-          "band": "Toleranz um den Sollwert (°C)",
-          "limit": "Maximale Sollwertkorrektur (°C)",
-          "timeout": "Fühler-Timeout (Minuten)",
-          "input": "Aqara: Eingang für externe Temperatur",
-          "selector": "Aqara: Auswahl intern/extern"
-        }
-      },
-      "comfort_slots_pick": {
-        "title": "Zeitfenster bearbeiten",
-        "data": {
-          "item": "Raum und Thermostat"
+          "sensor": "Raumtemperaturfühler"
+        },
+        "sections": {
+          "aqara": {
+            "name": "Aqara: Raumfühler ins Gerät übertragen",
+            "description": "Beide Felder nur gemeinsam auswählen.",
+            "data": {
+              "input": "Eingang für externe Temperatur",
+              "selector": "Auswahl intern/extern"
+            }
+          },
+          "advanced": {
+            "name": "Erweitert",
+            "data": {
+              "band": "Toleranz um den Sollwert (°C)",
+              "limit": "Maximale Sollwertkorrektur (°C)",
+              "timeout": "Fühler-Timeout (Minuten)"
+            }
+          }
         }
       },
       "comfort_slots": {
@@ -267,12 +337,54 @@
           "circuit": "Heizkreis",
           "sensor": "Raumtemperatursensor",
           "valve": "Ventil (Ein = öffnet)",
-          "driver": "Ventilansteuerung",
-          "setpoint": "Sollwert (°C)",
-          "delay": "Ventilöffnungszeit in Sekunden",
-          "band": "Abschaltgrenze über Soll in °C",
-          "max_duty": "Maximaler Heizanteil pro Fenster (0,5–1,0)",
-          "extend": "Laufenden Impuls bei anhaltendem Bedarf verlängern"
+          "setpoint": "Sollwert (°C)"
+        },
+        "sections": {
+          "advanced": {
+            "name": "Erweitert",
+            "description": "Die Voreinstellungen passen für übliche thermische Stellantriebe.",
+            "data": {
+              "driver": "Ventilansteuerung",
+              "delay": "Ventilöffnungszeit in Sekunden",
+              "band": "Abschaltgrenze über Soll in °C",
+              "max_duty": "Maximaler Heizanteil pro Fenster (0,5–1,0)",
+              "lookahead": "Sollwertwechsel vorausplanen (Nachtabsenkung, wiederkehrende Zeiten)",
+              "extend": "Ventil auch ohne Rückstand durchgehend offen halten"
+            },
+            "data_description": {
+              "lookahead": "Heizt rechtzeitig vor einem erwarteten Anstieg vor und spart Wärme vor einer Absenkung.",
+              "extend": "Bei großem Rückstand bleibt das Ventil ohnehin offen, solange kein anderer Raum am Verteiler wartet."
+            }
+          }
+        }
+      },
+      "plant_menu": {
+        "title": "Anlage",
+        "description": "Lege zuerst einen Heizkreis (Verteiler) an, danach die Räume und bei Bedarf die Pumpe.",
+        "menu_options": {
+          "room": "Raum hinzufügen",
+          "circuit": "Heizkreis hinzufügen",
+          "pump_type": "Pumpe hinzufügen",
+          "migrate": "Raum vom alten Thermostat übernehmen",
+          "edit": "Eintrag bearbeiten",
+          "remove": "Eintrag entfernen"
+        }
+      },
+      "comfort_pick": {
+        "title": "Profil wählen",
+        "data": {
+          "item": "Raum und Thermostat"
+        }
+      },
+      "comfort_profile": {
+        "title": "Profil · {name}",
+        "description": "{detail}\n\nWähle, was du ändern möchtest. Jede Änderung wird sofort gespeichert.",
+        "menu_options": {
+          "comfort": "Temperaturen & Anwesenheit",
+          "comfort_slots_open": "Zeitfenster (Wochenplan)",
+          "comfort_rules": "Fenster, Boost & weitere Regeln",
+          "comfort_radiator": "Heizkörper nach Raumfühler regeln",
+          "comfort_confirm": "Profil entfernen"
         }
       }
     },
@@ -300,7 +412,7 @@
     },
     "abort": {
       "no_legacy": "Kein Thermostat gefunden, der ein Ventil schaltet.",
-      "slots_or_schedule": "Zeitfenster nicht gespeichert: Das Profil nutzt einen HA-Wochenplan. Entferne ihn zuerst unter Geräte, Boost & Fenster.",
+      "slots_or_schedule": "Zeitfenster nicht gespeichert: Das Profil nutzt einen HA-Wochenplan. Entferne ihn zuerst unter Fenster, Boost & weitere Regeln.",
       "conflicting_profile": "Zeitfenster nicht gespeichert: Ein Profil mit externer Sollwertquelle kann keine eigenen Regeln haben.",
       "invalid_profile": "Zeitfenster nicht gespeichert: ungültiges Profil."
     }
@@ -318,6 +430,29 @@
           "hold": "Impuls halten",
           "extend": "Impuls verlängern",
           "wait": "Abwarten"
+        },
+        "state_attributes": {
+          "target": {
+            "name": "Geregelter Sollwert"
+          },
+          "next_target": {
+            "name": "Nächster erwarteter Sollwert"
+          },
+          "next_target_at": {
+            "name": "Erwarteter Wechsel"
+          },
+          "model_validated": {
+            "name": "Wärmemodell bestätigt"
+          },
+          "valve_feedback": {
+            "name": "Ventilrückmeldung"
+          },
+          "active_control": {
+            "name": "Aktive Steuerung"
+          },
+          "reason": {
+            "name": "Grund"
+          }
         }
       },
       "pump_status": {
@@ -356,7 +491,12 @@
         "name": "Übersteuerung endet"
       },
       "radiator_target": {
-        "name": "Korrigierter Heizkörper-Sollwert"
+        "name": "Korrigierter Heizkörper-Sollwert",
+        "state_attributes": {
+          "radiator_offset_celsius": {
+            "name": "Gelernter Versatz"
+          }
+        }
       }
     }
   },
@@ -377,6 +517,13 @@
         "ignore": "Ignorieren",
         "warn": "Warnen",
         "force_manual": "Im aktiven Betrieb auf Manuell (Heizen) stellen"
+      }
+    },
+    "driver": {
+      "options": {
+        "auto": "Automatisch erkennen",
+        "switch": "Schalter (HA beendet den Impuls)",
+        "homematic": "Homematic IP Local (Geräte-Timer)"
       }
     }
   },

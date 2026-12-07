@@ -64,6 +64,7 @@ class Manager(Component):
         self._delay_map = {}
         self._delay_loaded = 0
         self.requests = {}
+        self._needs = {}
         self.active = {c: {} for c in self.parallel}
         self._state = {}
         self._changed = {}
@@ -305,6 +306,14 @@ class Manager(Component):
             self._extend(valve, now)
         self._wake()
 
+    def note_need(self, valve, wants, seconds):
+        """A room below its setpoint. Its request alone does not show it: a room
+        that sees no free place within its window requests nothing."""
+        if wants:
+            self._needs[valve] = time.time() + seconds
+        else:
+            self._needs.pop(valve, None)
+
     def get_heat_status(self, valve):
         """Read-only snapshot for the room planner; actual starts recheck limits."""
         c = self.valve_circuits[valve]
@@ -333,6 +342,14 @@ class Manager(Component):
             ]
             available = max(available, min(releases))
         available = max(available, self._next_start - now, 0)
+        # Another room of a full manifold waits for a place.
+        contended = len(self.active[c]) >= self.parallel[c] and any(
+            self.valve_circuits[v] == c
+            and v != valve
+            and v not in self.active[c]
+            and now < until
+            for v, until in self._needs.items()
+        )
         return dict(
             state=self._state[valve],
             active=bool(st),
@@ -342,6 +359,7 @@ class Manager(Component):
             cancelled=bool(st and st.get("cancel")),
             available_in=available,
             last_start_window=last_window,
+            contended=contended,
             window_seconds=self.window_seconds,
             min_on=self.min_on,
             min_off=self.min_off,
