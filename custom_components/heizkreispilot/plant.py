@@ -168,7 +168,9 @@ class Plant(Engine):
             req = getattr(r, "last_request", None)
             p = r._prediction or {}
             decision = "starting"
-            if r._last_reason:
+            if r._last_reason == "starting":
+                pass  # waiting for the first reading of the room sensor
+            elif r._last_reason:
                 decision = (
                     "fallback"
                     if r._fb

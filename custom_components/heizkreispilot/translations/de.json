@@ -544,6 +544,10 @@
       "title": "{name}: Thermostat folgt seinem eigenen Wochenplan",
       "description": "{thermostat} steht auf Automatik oder einem Programm-Preset. Sein Programm überschreibt den Sollwert des Profils {name} an jedem Schaltpunkt. Stelle den Thermostat auf Heizen/Manuell oder wähle im Profil beim eigenen Wochenplan „Auf Manuell stellen“. Der Geräteplan wird nicht übernommen."
     },
+    "setpoint_rejected": {
+      "title": "{name}: Thermostat übernimmt den Sollwert nicht",
+      "description": "{thermostat} hat den Sollwert des Profils {name} mehrmals hintereinander nicht behalten: Er wurde nicht übernommen oder das Gerät ist auf einen anderen Wert zurückgesprungen. Prüfe Funkverbindung und Batterie und ob am Gerät ein eigenes Programm, eine Fenster-Erkennung oder eine andere Automation den Sollwert setzt. Der Hinweis verschwindet, sobald der Sollwert 15 Minuten hält."
+    },
     "actuator_conflict": {
       "title": "{room}: Ventil wird noch von einem alten Thermostat geschaltet",
       "description": "{valve} wird noch von {thermostats} geschaltet. Zwei Regler würden um das Ventil konkurrieren. Übernimm Fühler, Ventil und Sollwert unter Konfigurieren mit „Raum vom alten Thermostat übernehmen“ und schalte den alten Thermostat danach aus. Seine YAML kann bleiben. Die aktive Regelung lässt sich erst einschalten, wenn kein alter Thermostat mehr ein Ventil schaltet."

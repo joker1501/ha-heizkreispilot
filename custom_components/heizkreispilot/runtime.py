@@ -194,7 +194,11 @@ class Runtime:
 
     def prune_issues(self):
         """Forget issues of rules and valves that are no longer configured."""
-        possible = {"device_program_" + k for k in self.profile.get("comfort", {})}
+        possible = {
+            kind + k
+            for k in self.profile.get("comfort", {})
+            for kind in ("device_program_", "setpoint_rejected_")
+        }
         possible.update(
             "actuator_conflict_" + r["valve"].split(".", 1)[1]
             for r in self.profile["rooms"].values()
@@ -250,6 +254,8 @@ class Runtime:
                 attributes=attrs,
                 last_changed=s.last_changed.isoformat(),
                 last_updated=s.last_updated.isoformat(),
+                # Also moves when a sensor repeats an unchanged value.
+                last_reported=getattr(s, "last_reported", s.last_updated).isoformat(),
             )
         for key, (mode, target) in self.controls.items():
             result["local." + key] = dict(

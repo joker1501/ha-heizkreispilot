@@ -10,6 +10,9 @@ from collections import deque
 
 from .engine import Component
 
+# Seconds after a start in which a room sensor without a value is not a failure.
+START_GRACE = 600
+
 
 class SetpointPattern:
     """Recurring setpoint changes of one thermostat (e.g. 24 -> 23 every evening).
@@ -169,7 +172,8 @@ class ThermalPredictor:
             if saved.get("version") != 1:
                 return
             params = [float(saved[k]) for k in ("gain", "loss", "bias")]
-            age = now - float(saved["saved_at"])
+            # A clock that was set back must not cost the learned model.
+            age = abs(now - float(saved["saved_at"]))
             if not all(math.isfinite(v) for v in params) or not 0 <= age <= 7 * 86400:
                 return
             g, loss, bias = params
@@ -731,6 +735,7 @@ class Room(Component):
         # Notification IDs keep the stable key; the text names the room.
         self.room_name = str(self.args.get("room_name") or self.room_key)
         self._sensor_seen = None
+        self._sensor_live = False  # a usable reading arrived since the start
         self._sensor_good_at = None
         self._sensor_bad_since = None
         self._sensor_latched = None
@@ -1126,7 +1131,9 @@ class Room(Component):
         SP = self._to_float(
             self.get_state(self.climate_entity, attribute="temperature")
         )
-        updated = self._state_timestamp(room.get("last_updated"), 0)
+        updated = self._state_timestamp(
+            room.get("last_reported") or room.get("last_updated"), 0
+        )
         if SP is None or not 5 <= SP <= 35:
             self._fallback_end(now, "invalid setpoint")
             self._safe_off("Invalid setpoint")
@@ -1142,9 +1149,19 @@ class Room(Component):
         if Tflow is not None and not 0 <= Tflow <= 90:
             Tflow = None
         problem = self._sensor_problem(T, updated, now)
+        if (
+            problem == "invalid"
+            and not self._sensor_live
+            and now - self._init_at < START_GRACE
+        ):
+            # After a start the sensor may not have reported yet. That is no
+            # failure: wait for it instead of heating blind.
+            self._safe_off("starting")
+            return
         if problem:
             self._sensor_unusable(problem, SP, Tout, Tflow, now)
             return
+        self._sensor_live = True
         self._sensor_ok(T, SP, now)
         self._last_reason = None
         self._finalize_previous(T)

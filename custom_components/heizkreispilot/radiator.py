@@ -88,7 +88,7 @@ class Radiator:
     async def evaluate(self, settings, state, nominal, phase, key=None):
         hass = self.runtime.hass
         room = self.live_room(
-            hass.states.get(settings["sensor"]), settings.get("timeout", 60)
+            hass.states.get(settings["sensor"]), settings.get("timeout", 180)
         )
         if not state or state.state != "heat" or state.attributes.get("restored"):
             self.learned_at.pop(key, None)

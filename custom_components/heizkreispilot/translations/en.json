@@ -544,6 +544,10 @@
       "title": "{name}: thermostat follows its own weekly program",
       "description": "{thermostat} is in auto mode or a program preset. Its program overrides the setpoint of the profile {name} at every switching point. Set the thermostat to heat/manual, or choose \"Switch to manual\" for the weekly program in the profile. Its program is not imported."
     },
+    "setpoint_rejected": {
+      "title": "{name}: thermostat does not keep the setpoint",
+      "description": "{thermostat} did not keep the setpoint of the profile {name} several times in a row: it was not accepted, or the device returned to another value. Check the radio link and battery, and whether a program of the device, its window detection or another automation sets the setpoint. This notice disappears once the setpoint holds for 15 minutes."
+    },
     "actuator_conflict": {
       "title": "{room}: valve still switched by an old thermostat",
       "description": "{valve} is still switched by {thermostats}. Two controllers would fight over the valve. Use \"Take over room from old thermostat\" under Configure to copy sensor, valve and setpoint, then switch the old thermostat off. Its YAML can stay. Active control can only be switched on once no old thermostat drives a valve."

@@ -231,6 +231,7 @@ TEXT = {
 
 class Setup(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    MINOR_VERSION = 2
 
     async def async_step_user(self, user_input=None):
         await self.async_set_unique_id(DOMAIN)
@@ -672,7 +673,12 @@ class Options(config_entries.OptionsFlow):
 
     async def async_step_comfort_radiator(self, user_input=None):
         item = self.profile["comfort"][self.key]
-        defaults = {"band": 0.25, "limit": 3, "timeout": 60, **item.get("radiator", {})}
+        defaults = {
+            "band": 0.25,
+            "limit": 3,
+            "timeout": 180,
+            **item.get("radiator", {}),
+        }
         error = None
         if user_input is not None:
             user_input = flat(user_input)
@@ -704,7 +710,7 @@ class Options(config_entries.OptionsFlow):
                 [
                     ("band", number(0.1, 1, 0.05), False),
                     ("limit", number(0.5, 5, 0.5), False),
-                    ("timeout", number(10, 180), False),
+                    ("timeout", number(10, 360), False),
                 ],
                 True,
             ),

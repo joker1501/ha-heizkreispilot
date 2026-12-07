@@ -309,7 +309,7 @@ def validate(data):
             entity(radiator.get("sensor"), "sensor")
             number(radiator.get("band", 0.25), 0.1, 1)
             number(radiator.get("limit", 3), 0.5, 5)
-            number(radiator.get("timeout", 60), 10, 180, integer=True)
+            number(radiator.get("timeout", 180), 10, 360, integer=True)
             require(
                 bool(radiator.get("input")) == bool(radiator.get("selector")),
                 "radiator_pair",

@@ -564,6 +564,55 @@ class SystemTests(unittest.TestCase):
             )
         )
 
+    def test_missing_sensor_right_after_start_is_no_failure(self):
+        # After an HA restart the sensor integration may load after this one.
+        self.state("sensor.a", "unavailable")
+        plant = self.start()
+        room = plant.rooms["a"]
+        self.run_plant(plant, 300)
+        self.assertEqual(plant.report()["room_a"]["decision"], "starting")
+        self.assertIsNone(room._fb)
+        self.assertIsNone(room._sensor_bad_since)
+        self.assertFalse([d for n, d in self.calls if d.get("entity_id") == "switch.a"])
+        # The reading arrives: normal control.
+        self.state("sensor.a", "18.5", age=0)
+        self.run_plant(plant, 300)
+        self.assertIn(plant.report()["room_a"]["decision"], {"heat", "wait", "hold"})
+        # Losing it later is a failure at once.
+        self.state("sensor.a", "unavailable", age=0)
+        self.run_plant(plant, 60)
+        self.assertIsNotNone(room._sensor_bad_since)
+        # A sensor that never reports is one after the grace time as well.
+        self.state("sensor.b", "unavailable")
+        late = self.start().rooms["b"]
+        self.now += thermostat.START_GRACE + 1
+        late._tick({})
+        self.assertIsNotNone(late._sensor_bad_since)
+
+    def test_sensor_age_counts_reports_not_only_changes(self):
+        plant = self.start(False)
+        room = plant.rooms["a"]
+        states = copy.deepcopy(self.states)
+        reported = datetime.fromtimestamp(self.now - 60, timezone.utc).isoformat()
+        states["sensor.a"].update(
+            last_updated=datetime.fromtimestamp(
+                self.now - 3 * 3600, timezone.utc
+            ).isoformat(),
+            last_reported=reported,
+        )
+        plant.update(states)
+        room._tick({})
+        self.assertAlmostEqual(room._sensor_age, 60, delta=5)
+
+    def test_clock_set_back_keeps_the_learned_model(self):
+        model = self.start(False).rooms["a"]._thermal
+        model.gain, model.loss, model.tau_index = 0.9, 0.01, 3
+        saved = model.snapshot(self.now + 3600)  # saved "in the future"
+        fresh = thermostat.ThermalPredictor(20.0, self.now, saved)
+        self.assertEqual((fresh.gain, fresh.loss, fresh.tau_index), (0.9, 0.01, 3))
+        old = thermostat.ThermalPredictor(20.0, self.now + 9 * DAY, saved)
+        self.assertNotEqual(old.gain, 0.9)
+
     def test_model_does_not_train_on_invalid_reading(self):
         plant = self.start(False)
         model = plant.rooms["a"]._thermal

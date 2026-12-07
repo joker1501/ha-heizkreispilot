@@ -1,3 +1,4 @@
+from copy import deepcopy
 import logging
 from pathlib import Path
 import shutil
@@ -10,6 +11,21 @@ from .runtime import DATA_DIR, Runtime, room_thermostats
 
 PLATFORMS = (Platform.BINARY_SENSOR, Platform.CLIMATE, Platform.SENSOR)
 _LOGGER = logging.getLogger(__name__)
+
+
+async def async_migrate_entry(hass, entry):
+    if entry.version == 1 and entry.minor_version < 2:
+        # Room sensors that report on change only stay quiet for more than an
+        # hour, so the former default timeout of the radiator feedback was too short.
+        stored = {}
+        for place in ("data", "options"):
+            stored[place] = deepcopy(dict(getattr(entry, place)))
+            rules = stored[place].get("profile", {}).get("comfort", {})
+            for rule in rules.values():
+                if rule.get("radiator", {}).get("timeout") == 60:
+                    rule["radiator"]["timeout"] = 180
+        hass.config_entries.async_update_entry(entry, **stored, minor_version=2)
+    return entry.version == 1
 
 
 async def async_setup_entry(hass, entry):

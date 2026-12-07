@@ -83,12 +83,12 @@ class RoomClimate(RestoreClimate):
 
     @property
     def hvac_action(self):
+        if self.hvac_mode == HVACMode.OFF:
+            return HVACAction.OFF
         valve = self.hass.states.get(self.room["valve"])
         if valve is None or valve.state not in ("on", "off"):
             return None
-        if valve.state == "on":
-            return HVACAction.HEATING
-        return HVACAction.OFF if self.hvac_mode == HVACMode.OFF else HVACAction.IDLE
+        return HVACAction.HEATING if valve.state == "on" else HVACAction.IDLE
 
     def publish(self):
         self.rt.controls[self.key] = (self.hvac_mode, self.native_target_temperature)

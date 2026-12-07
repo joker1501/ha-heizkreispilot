@@ -31,6 +31,10 @@ PROGRAM_PRESETS = ("auto", "schedule", "program")
 STATE_FILE = "comfort.json"
 # A slow thermostat may report an earlier command after a newer one was sent.
 SENT_MEMORY = 900
+# A thermostat that needed this many repeated commands within the window does
+# not keep the setpoint: it drops it or returns to another value.
+REJECT_WINDOW = 900
+REJECT_REPEATS = 3
 # A corrected radiator command follows the room reading. Battery valves move on
 # every new setpoint: seconds between two corrections, and the share of a
 # setpoint step the wanted value must leave the last command by.
@@ -38,15 +42,20 @@ RADIATOR_INTERVAL = 180
 STEP_HOLD = 0.7
 
 
-def presence(rule, states, now, since):
-    """Require continuous, known absence before lowering the room target."""
+def presence(rule, states, now, since, changed=None):
+    """Require known absence for the whole delay before lowering the room target.
+
+    Times are wall-clock seconds. `changed` is when the signals became absent as
+    far as HA knows; it starts the delay if no start is known, so a reload does
+    not begin to wait again. An unknown signal neither lowers nor restarts."""
     if not states:
         return "fixed", None
     if "home" in states:
         return "home", None
     if any(s in (None, "", "unknown", "unavailable") for s in states):
-        return "unknown", None
-    since = now if since is None else since
+        return "unknown", since
+    if since is None:
+        since = now if changed is None else min(now, changed)
     if now - since < 60 * rule.get("delay", 30):
         return "waiting", since
     return "away", since
@@ -99,6 +108,7 @@ class ComfortProfiles:
         self.seen = {}
         self.sent = {}
         self.forced = {}
+        self.repeats = {}
         self.dirty = False
         self.radiator = Radiator(runtime)
         self.saved_offset = {}
@@ -137,6 +147,11 @@ class ComfortProfiles:
                 continue
             if minutes and 5 <= value <= 35 and now < until <= now + 60 * minutes:
                 self.override[key] = (value, until)
+        absent = data.get("absent") if isinstance(data, dict) else None
+        for key, value in (absent if isinstance(absent, dict) else {}).items():
+            # The absence began before the restart; the delay does not start again.
+            if key in self.rules and type(value) in (int, float) and value > 0:
+                self.since[key] = min(now, float(value))
         learned = data.get("radiator") if isinstance(data, dict) else None
         for key, value in (learned if isinstance(learned, dict) else {}).items():
             if (
@@ -157,6 +172,7 @@ class ComfortProfiles:
                 k: {"value": v, "until": u} for k, (v, u) in self.override.items()
             },
             "radiator": self.saved_offset,
+            "absent": self.since,
         }
 
         def write():
@@ -221,6 +237,12 @@ class ComfortProfiles:
         state = self.read(entity_id)
         return state.state if state else None
 
+    def absent_since(self, rule):
+        """Latest change of the presence signals, as wall-clock seconds."""
+        ids = [*rule.get("people", ()), rule.get("home_signal"), rule.get("guest")]
+        states = [self.read(i) for i in ids if i]
+        return max((s.last_changed.timestamp() for s in states if s), default=None)
+
     def native_target(self, key, rule):
         people = [self.signal_state(p) for p in rule.get("people", [])]
         if rule.get("home_signal"):
@@ -232,7 +254,15 @@ class ComfortProfiles:
         elif people and rule.get("guest") and guest != "off":
             people.append(None)
         now = time.monotonic()
-        phase, self.since[key] = presence(rule, people, now, self.since.get(key))
+        known = self.since.get(key)
+        changed = self.absent_since(rule) if known is None else None
+        phase, since = presence(rule, people, time.time(), known, changed)
+        if since != known:
+            self.dirty = True  # an absence outlasts a restart
+            if since is None:
+                del self.since[key]
+            else:
+                self.since[key] = since
         if guest == "on":
             phase = "guest"
 
@@ -295,10 +325,13 @@ class ComfortProfiles:
 
     def planned(self, rule, phase):
         """Target from presence, device, schedule or time windows."""
-        if phase in ("unknown", "waiting"):
+        if phase == "unknown":
             return phase, None, {}
         if phase == "away":
             return phase, rule["away"], {}
+        if phase == "waiting":
+            # Not lowered yet: the room keeps following its plan for being home.
+            return phase, self.planned(rule, "home")[1], {}
         now = datetime.now(ZoneInfo(self.rt.hass.config.time_zone))
         if self.signal_state(rule.get("device")) == "on":
             start = rule.get("device_start")
@@ -424,10 +457,33 @@ class ComfortProfiles:
             except Exception:
                 _LOGGER.exception("Setpoint profile failed for %s", rule["target"])
                 report = {"phase": "error"}
+            self.check_rejected(key, rule, report.get("output"))
             signal = "comfort_" + key
             if self.rt.reports.get(signal) != report:
                 self.rt.reports[signal] = report
                 async_dispatcher_send(self.rt.hass, self.rt.signal(signal))
+
+    def check_rejected(self, key, rule, output):
+        """Tell when the thermostat keeps dropping the setpoint it is sent."""
+        issue_id = "setpoint_rejected_" + key
+        if output not in ("awaiting_feedback", "confirmed", "rate_limited"):
+            self.repeats.pop(key, None)
+            self.rt.sync_issue(issue_id)
+            return
+        now = time.monotonic()
+        recent = [t for t in self.repeats.get(key, ()) if now - t < REJECT_WINDOW]
+        self.repeats[key] = recent
+        if len(recent) >= REJECT_REPEATS:
+            self.rt.sync_issue(
+                issue_id,
+                "setpoint_rejected",
+                {
+                    "name": rule.get("name", rule["target"]),
+                    "thermostat": rule["target"],
+                },
+            )
+        elif not recent:
+            self.rt.sync_issue(issue_id)
 
     async def apply(self, key, rule):
         hass = self.rt.hass
@@ -531,6 +587,8 @@ class ComfortProfiles:
                     return dict(report, output="rate_limited")
                 self.last_phase[key] = context
             if previous != value or now - when >= 120:
+                if previous == value:
+                    self.repeats.setdefault(key, []).append(now)
                 self.last[key] = value, now
                 self.sent[key] = [
                     (v, t) for v, t in self.sent.get(key, ()) if now - t < SENT_MEMORY

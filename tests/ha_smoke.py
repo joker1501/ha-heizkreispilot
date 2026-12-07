@@ -1,6 +1,7 @@
 """Boot an isolated HA and exercise the real setup, options and climate platforms."""
 
 import asyncio
+from copy import deepcopy
 import importlib
 import json
 import logging
@@ -364,6 +365,19 @@ async def run(folder):
         )
         assert result["type"] == "create_entry", result
         await hass.async_block_till_done()
+
+        def feedback():
+            return entry.options["profile"]["comfort"][radiator_key]["radiator"]
+
+        assert feedback()["timeout"] == 180 and entry.minor_version == 2, entry
+        # An entry of 0.8.0 kept the former default of 60 minutes.
+        old = deepcopy(dict(entry.options))
+        old["profile"]["comfort"][radiator_key]["radiator"]["timeout"] = 60
+        hass.config_entries.async_update_entry(entry, options=old, minor_version=1)
+        await hass.async_block_till_done()
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+        assert feedback()["timeout"] == 180 and entry.minor_version == 2, entry
         await entry.runtime_data.comfort.update(None)
         configured = er.async_entries_for_config_entry(registry, entry.entry_id)
         command = next(

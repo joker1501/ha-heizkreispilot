@@ -193,15 +193,76 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.state("person.a", "not_home")
         self.assertEqual((await manager.apply("r", rule))["phase"], "unknown")
         self.state("person.b", "work")
-        self.assertEqual((await manager.apply("r", rule))["phase"], "waiting")
+        left = self.states["person.b"].last_changed = datetime.now(timezone.utc)
+        # Not lowered yet: while waiting the room follows its plan for being home.
+        report = await manager.apply("r", {**rule, "home": 21.5})
+        self.assertEqual((report["phase"], report["target_celsius"]), ("waiting", 21.5))
+        self.assertEqual(self.calls[-1][2]["temperature"], 21.5)
+        self.assertEqual(manager.since["r"], left.timestamp())
+        # A reload does not start the delay again: HA knows since when they are away.
+        manager.rules = {"r": rule}
+        reloaded = type(manager)(self.rt)
+        reloaded.native_target("r", rule)
+        self.assertEqual(reloaded.since["r"], left.timestamp())
+        # Neither does a restart, after which HA no longer knows it.
+        await manager.save()
+        restarted = type(manager)(self.rt)
+        restarted.rules = manager.rules
+        await restarted.load()
+        self.states["person.b"].last_changed += timedelta(minutes=1)
+        self.assertEqual(restarted.native_target("r", rule)[0], "waiting")
+        self.assertEqual(restarted.since["r"], left.timestamp())
+        # A tracker without a state neither lowers nor restarts the delay.
+        self.state("person.a", "unavailable")
+        self.assertEqual((await manager.apply("r", rule))["phase"], "unknown")
+        self.state("person.a", "not_home")
+        self.assertEqual(manager.since["r"], left.timestamp())
         manager.since["r"] -= 121
         self.assertEqual((await manager.apply("r", rule))["phase"], "away")
         self.assertEqual(self.calls[-1][2]["temperature"], 18)
+        calls = len(self.calls)
         self.state("climate.trv", "off")
         self.assertEqual(
             (await manager.apply("r", {**rule, "people": []}))["output"], "paused"
         )
-        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(len(self.calls), calls)
+        self.assertNotIn("r", manager.since)
+
+    async def test_thermostat_that_drops_the_setpoint_is_reported(self):
+        manager = self.rt.comfort
+        clock = self.enterContext(
+            patch(type(manager).__module__ + ".time.monotonic", return_value=1000)
+        )
+        rule = {"name": "Fitness", "target": "climate.trv", "home": 17}
+        manager.rules = {"r": rule}
+        self.thermostat(temperature=13, target_temp_step=0.5)
+        trv = self.states["climate.trv"].attributes
+        await manager.evaluate()
+        self.assertEqual(len(self.calls), 1)
+        # Accepted, then back to 13 again and again.
+        for _ in range(3):
+            self.assertNotIn("setpoint_rejected_r", ISSUES)
+            trv["temperature"] = 17
+            await manager.evaluate()
+            trv["temperature"] = 13
+            clock.return_value += 130
+            await manager.evaluate()
+        self.assertEqual(len(self.calls), 4)
+        issue = ISSUES["setpoint_rejected_r"]
+        self.assertEqual(issue["translation_key"], "setpoint_rejected")
+        self.assertEqual(
+            issue["translation_placeholders"],
+            {"name": "Fitness", "thermostat": "climate.trv"},
+        )
+        # It leaves once the setpoint has held for a quarter of an hour.
+        trv["temperature"] = 17
+        clock.return_value += 600
+        await manager.evaluate()
+        self.assertIn("setpoint_rejected_r", ISSUES)
+        clock.return_value += 400
+        await manager.evaluate()
+        self.assertNotIn("setpoint_rejected_r", ISSUES)
+        self.assertEqual(len(self.calls), 4)
 
     async def test_existing_schedule_or_boost_keeps_ownership(self):
         manager = self.rt.comfort
@@ -307,6 +368,10 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.calls[-1][2], {"entity_id": "climate.trv", "temperature": 22.5}
         )
         self.states["climate.trv"].attributes["temperature"] = 22.5
+        # Sensors that report on change only stay quiet for more than an hour.
+        self.states["sensor.room"].last_updated -= timedelta(hours=2)
+        report = await manager.apply("r", rule)
+        self.assertEqual(report["radiator_control"], "correction")
         self.states["sensor.room"].last_updated -= timedelta(hours=2)
         report = await manager.apply("r", rule)
         self.assertEqual(report["radiator_control"], "fallback")
