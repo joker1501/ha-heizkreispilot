@@ -9,6 +9,7 @@ import shutil
 import tempfile
 
 from homeassistant import bootstrap, runner
+from homeassistant.components import persistent_notification
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.helpers import (
     device_registry as dr,
@@ -246,8 +247,17 @@ async def run(folder):
             "sensor", DOMAIN, f"{entry.entry_id}_comfort_{profile_key}_phase"
         )
         registry.async_update_entity(moved, device_id=former.id)
+        # An alarm notification of that time is cleared as well.
+        leftover = f"{DOMAIN}_{entry.entry_id}_heating_fbh_{room_key}_sensor"
+        persistent_notification.async_create(hass, "old", notification_id=leftover)
+        cleared = []
+        gone = persistent_notification.async_register_callback(
+            hass, lambda kind, notes: cleared.append((kind, set(notes)))
+        )
         await hass.config_entries.async_reload(entry.entry_id)
         await hass.async_block_till_done()
+        gone()
+        assert any(leftover in item[1] for item in cleared if item[0] == "removed")
         devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
         assert [device.name for device in devices] == ["Test room"], devices
         assert registry.async_get(moved).device_id == devices[0].id

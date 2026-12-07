@@ -156,6 +156,42 @@ class Runtime:
             config_entry_id=self.entry.entry_id,
         )
 
+    def sync_alarm(self, pump_key, alarm, message):
+        """Raise or clear the repair issue of an alarm of the controllers."""
+        if alarm.startswith("fbh_pumpe_"):
+            kind = "pump_" + alarm.removeprefix("fbh_pumpe_")
+        elif alarm.endswith(("_sensor", "_cold")):
+            kind = alarm.rsplit("_", 1)[1]
+        else:
+            kind = "valve"
+        issue_id = f"alarm_{pump_key or 'heating'}_{alarm}"
+        if message is None:
+            self.sync_issue(issue_id)
+        else:
+            self.sync_issue(
+                issue_id,
+                "alarm_" + kind,
+                {"message": message},
+                "warning" if kind == "cold" else "error",
+            )
+
+    def alarm_ids(self, always=False):
+        """Alarms the present installation can raise; only active control does."""
+        if not self.active and not always:
+            return set()
+        found = set()
+        for key, room in self.profile["rooms"].items():
+            found.update(
+                f"alarm_heating_fbh_{key}_{kind}" for kind in ("sensor", "cold")
+            )
+            found.add("alarm_heating_fbh_valve_" + room["valve"].split(".", 1)[-1])
+        for key, pump in self.profile["pumps"].items():
+            if pump["kind"] == "pressure":
+                found.update(
+                    f"alarm_{key}_fbh_pumpe_{kind}" for kind in ("unreachable", "write")
+                )
+        return found
+
     def prune_issues(self):
         """Forget issues of rules and valves that are no longer configured."""
         possible = {"device_program_" + k for k in self.profile.get("comfort", {})}
@@ -163,6 +199,9 @@ class Runtime:
             "actuator_conflict_" + r["valve"].split(".", 1)[1]
             for r in self.profile["rooms"].values()
         )
+        # An alarm that is still due is raised again by its controller, which
+        # also clears one that stays quiet after a reload.
+        possible.update(self.alarm_ids())
         for domain, issue_id in list(ir.async_get(self.hass).issues):
             if domain != DOMAIN:
                 continue
@@ -276,18 +315,11 @@ class Runtime:
         domain, name = service.split("/")
         key = data.get("entity_id")
         if domain == "persistent_notification":
-            data = dict(
-                data,
-                notification_id="_".join(
-                    (
-                        DOMAIN,
-                        self.entry.entry_id,
-                        pump_key or "heating",
-                        data["notification_id"],
-                    )
-                ),
-            )
-        elif pump_key is not None:
+            # Alarms are repair issues: all in one place, and each one leaves
+            # with its cause.
+            self.sync_alarm(pump_key, data["notification_id"], data.get("message"))
+            return True
+        if pump_key is not None:
             p = self.profile["pumps"][pump_key]
             if key != p["entity"]:
                 raise ValueError("Wrong pump binding")

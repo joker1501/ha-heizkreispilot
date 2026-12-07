@@ -396,6 +396,42 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         await fresh.load()
         self.assertEqual(fresh.radiator.offset, {"r": 0.6})
 
+    async def test_alarms_are_repair_issues_that_leave_with_their_cause(self):
+        note = "persistent_notification/"
+        before = len(self.calls)
+        text = "Bad: Raumsensor sensor.a ohne Wert."
+        alarm = {"notification_id": "fbh_a_sensor", "title": "x", "message": text}
+        await self.rt.async_service(None, note + "create", alarm)
+        self.assertEqual(len(self.calls), before)  # no notification beside it
+        issue = ISSUES["alarm_heating_fbh_a_sensor"]
+        self.assertEqual(
+            (issue["translation_key"], issue["severity"]), ("alarm_sensor", "error")
+        )
+        self.assertEqual(issue["translation_placeholders"], {"message": text})
+        kinds = {
+            (None, "fbh_a_cold"): ("alarm_cold", "warning"),
+            (None, "fbh_valve_a"): ("alarm_valve", "error"),
+            ("p", "fbh_pumpe_write"): ("alarm_pump_write", "error"),
+        }
+        for (pump, name), expected in kinds.items():
+            await self.rt.async_service(
+                pump, note + "create", {"notification_id": name, "message": "m"}
+            )
+            issue = ISSUES[f"alarm_{pump or 'heating'}_{name}"]
+            self.assertEqual((issue["translation_key"], issue["severity"]), expected)
+        # A reload keeps what the installation can still raise.
+        self.rt.prune_issues()
+        self.assertIn("alarm_heating_fbh_a_sensor", ISSUES)
+        self.assertNotIn("alarm_p_fbh_pumpe_write", ISSUES)  # no such pump
+        await self.rt.async_service(
+            None, note + "dismiss", {"notification_id": "fbh_a_sensor"}
+        )
+        self.assertNotIn("alarm_heating_fbh_a_sensor", ISSUES)
+        # Observation raises no alarm and keeps none.
+        self.rt.active = False
+        self.rt.prune_issues()
+        self.assertEqual([i for i in ISSUES if i.startswith("alarm_")], [])
+
     async def test_valve_may_start_ahead_of_an_expected_rise(self):
         self.state("sensor.a", "22.4", unit="°C")
         for lane in self.rt.lanes:

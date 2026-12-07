@@ -520,6 +520,26 @@
     "actuator_conflict": {
       "title": "{room}: Ventil wird noch von einem alten Thermostat geschaltet",
       "description": "{valve} wird noch von {thermostats} geschaltet. Zwei Regler würden um das Ventil konkurrieren. Übernimm Fühler, Ventil und Sollwert unter Konfigurieren mit „Raum vom alten Thermostat übernehmen“ und schalte den alten Thermostat danach aus. Seine YAML kann bleiben. Die aktive Regelung lässt sich erst einschalten, wenn kein alter Thermostat mehr ein Ventil schaltet."
+    },
+    "alarm_sensor": {
+      "title": "Raumfühler liefert keine brauchbare Temperatur",
+      "description": "{message}\n\nPrüfe den Raumfühler und seine Funkverbindung. Der Hinweis verschwindet von selbst, sobald wieder Werte ankommen."
+    },
+    "alarm_cold": {
+      "title": "Raum wird nicht warm",
+      "description": "{message}\n\nDer Hinweis verschwindet von selbst, sobald der Raum wieder aufholt."
+    },
+    "alarm_valve": {
+      "title": "Heizungsventil reagiert nicht",
+      "description": "{message}\n\nPrüfe den Aktor und seine Verbindung zu Home Assistant. Der Hinweis verschwindet von selbst, sobald der Aktor wieder wie befohlen schaltet."
+    },
+    "alarm_pump_unreachable": {
+      "title": "Pumpe nicht erreichbar",
+      "description": "{message}\n\nDer Hinweis verschwindet von selbst, sobald die Pumpe wieder Werte meldet."
+    },
+    "alarm_pump_write": {
+      "title": "Pumpe übernimmt den Sollwert nicht",
+      "description": "{message}\n\nDer Hinweis verschwindet von selbst, sobald die Pumpe einen Sollwert bestätigt."
     }
   }
 }

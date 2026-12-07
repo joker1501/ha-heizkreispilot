@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 import shutil
 
+from homeassistant.components import persistent_notification
 from homeassistant.const import Platform
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from .layout import DOMAIN
@@ -24,6 +25,11 @@ async def async_setup_entry(hass, entry):
         await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
         raise
     entry.async_on_unload(entry.add_update_listener(_reload))
+    # Up to 0.7 alarms were notifications; one left over would never clear.
+    for alarm in runtime.alarm_ids(always=True):
+        persistent_notification.async_dismiss(
+            hass, f"{DOMAIN}_{entry.entry_id}_{alarm.removeprefix('alarm_')}"
+        )
     return True
 
 

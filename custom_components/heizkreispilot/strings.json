@@ -520,6 +520,26 @@
     "actuator_conflict": {
       "title": "{room}: valve still switched by an old thermostat",
       "description": "{valve} is still switched by {thermostats}. Two controllers would fight over the valve. Use \"Take over room from old thermostat\" under Configure to copy sensor, valve and setpoint, then switch the old thermostat off. Its YAML can stay. Active control can only be switched on once no old thermostat drives a valve."
+    },
+    "alarm_sensor": {
+      "title": "Room sensor delivers no usable temperature",
+      "description": "{message}\n\nCheck the room sensor and its connection. The notice disappears by itself once readings arrive again."
+    },
+    "alarm_cold": {
+      "title": "Room does not get warm",
+      "description": "{message}\n\nThe notice disappears by itself once the room catches up."
+    },
+    "alarm_valve": {
+      "title": "Heating valve does not respond",
+      "description": "{message}\n\nCheck the actuator and its connection to Home Assistant. The notice disappears by itself once the actuator switches as commanded."
+    },
+    "alarm_pump_unreachable": {
+      "title": "Pump not reachable",
+      "description": "{message}\n\nThe notice disappears by itself once the pump reports values again."
+    },
+    "alarm_pump_write": {
+      "title": "Pump does not accept the setpoint",
+      "description": "{message}\n\nThe notice disappears by itself once the pump confirms a setpoint."
     }
   }
 }
