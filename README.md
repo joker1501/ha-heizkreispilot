@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.8.4.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.9.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -24,9 +24,9 @@ Der Dialog **Konfigurieren** hat vier Einträge:
 | Räume | Liste aller Räume und Heizkörperthermostate. Ein Raum öffnet sein Menü: Name, Fühler & Ventil · Temperatur & Anwesenheit · Zeitfenster · Fenster & Boost · weitere Regeln · entfernen. Darunter stehen Raum hinzufügen, Heizkörperthermostat hinzufügen und die Übernahme von einem alten Thermostat. |
 | Heizung | Nachtabsenkung und Temperatursensoren, die Pumpen und die Heizkreise. Ein Eintrag öffnet sein Formular; dort lässt er sich auch entfernen. |
 | Betriebsart | Beobachten oder aktiv regeln. |
-| Übersicht fürs Dashboard | Fertige Dashboard-Vorlage für deine Anlage (siehe [Übersicht im Dashboard](#übersicht-im-dashboard)). |
+| Dashboard mit allen Einstellungen | Vorlage für ein Dashboard mit der Karte **HeizkreisPilot** (siehe [Dashboard mit allen Einstellungen](#dashboard-mit-allen-einstellungen)). |
 
-Alle Einträge gibt es in beiden Betriebsarten. Regelt die Anlage aktiv, wirkt eine Änderung sofort: Nach dem Speichern lädt HeizkreisPilot neu und regelt mit dem neuen Stand weiter. Ändert sich dabei, was gelesen oder geschaltet wird (Fühler, Ventil, Pumpe, Heizkreis-Zuordnung), gelten dieselben Prüfungen wie bei der Übergabe: Alle Entitäten müssen vorhanden sein, und kein alter Thermostat darf noch ein Ventil schalten. Sonst lehnt der Dialog die Änderung mit einem Hinweis ab. Ein neuer Fühler oder ein neues Ventil setzt das gelernte Wärmemodell des Raums zurück. Selten benötigte Felder sind in jedem Formular eingeklappt.
+Alle Einträge gibt es in beiden Betriebsarten. Regelt die Anlage aktiv, wirkt eine Änderung sofort: Nach dem Speichern lädt HeizkreisPilot neu und regelt mit dem neuen Stand weiter. Ändern sich nur Werte eines Raumprofils (Temperaturen, Zeiten, Personen, Fensterkontakte, Boost), übernimmt er sie ohne Neuladen; Ventile und Pumpe laufen dabei weiter. Ändert sich dabei, was gelesen oder geschaltet wird (Fühler, Ventil, Pumpe, Heizkreis-Zuordnung), gelten dieselben Prüfungen wie bei der Übergabe: Alle Entitäten müssen vorhanden sein, und kein alter Thermostat darf noch ein Ventil schalten. Sonst lehnt der Dialog die Änderung mit einem Hinweis ab. Ein neuer Fühler oder ein neues Ventil setzt das gelernte Wärmemodell des Raums zurück. Selten benötigte Felder sind in jedem Formular eingeklappt.
 
 ## Raumtemperaturen und Anwesenheit
 
@@ -47,13 +47,13 @@ Im Menü des Raums stehen unter **Fenster & Boost** die Fensterkontakte, der Zei
 | Einstellung | Verhalten |
 |---|---|
 | Gerät oder Komfortsignal | Liefert bei Ein einen Komfortsollwert. Ein optionales Zeitfenster kann über Mitternacht reichen. |
-| Zeitboost | Ein Wechsel von Aus auf Ein startet den Timer. Ein weiterer Wechsel startet die volle Dauer erneut. Nach dem Ablauf gilt wieder das passende Raumprofil. |
+| Boost | Heizt den Raum für eine Zeit auf die Boost-Temperatur (ohne Angabe 2 °C über dem Zuhause-Wert, 60 Minuten). Du startest ihn mit dem Knopf **Boost** in der Karte, mit der Aktion `heizkreispilot.boost` oder über einen Auslöser: Ein Wechsel von Aus auf Ein startet den Timer. Ein weiterer Start beginnt die volle Dauer erneut. **Boost aus** bzw. `heizkreispilot.resume` beendet ihn. Nach dem Ablauf gilt wieder das passende Raumprofil. |
 | Fensterkontakte | Ein offener Kontakt senkt nach der eingestellten Wartezeit auf den Lüftungssollwert. Nach dem Schließen wird neu entschieden. |
 | Zuhause und Gäste | Personen und ein gemeinsames Zuhause-Signal lassen sich kombinieren. Der Gastschalter hält den Raum im Zuhause-Betrieb. |
 | Wochenplan und Handbetrieb | Ein aktiver HA-Wochenplan liefert die eingestellte Temperatur oder die Zahl aus den Blockdaten unter `temperature` in °C. Alternativ legst du Zeitfenster direkt im Profil an. Handbetrieb: Solange ein Schalter in HA an ist, gilt die Temperatur aus einem Zahlenhelfer; Zeitfenster und Abwesenheit ruhen so lange. |
-| Änderung am Thermostat halten | Dreht jemand am Thermostat, hält HeizkreisPilot diesen Wert die eingestellten Minuten (Phase **Am Thermostat geändert**) und kehrt danach zum Profil zurück. 0 schaltet das aus. Ein Neustart beendet die Übersteuerung nicht. Wird der Thermostat auf den Profilwert zurückgedreht, endet sie sofort. |
+| Änderung am Thermostat halten | Dreht jemand am Thermostat, hält HeizkreisPilot diesen Wert die eingestellten Minuten (Phase **Von Hand geändert**) und kehrt danach zum Profil zurück. 0 schaltet das aus. Ein Neustart beendet die Übersteuerung nicht. Wird der Thermostat auf den Profilwert zurückgedreht, endet sie sofort. |
 
-Änderungen an Fensterkontakten, Personen, Schaltern, Wochenplan oder externer Sollwertquelle wertet HeizkreisPilot nach etwa zwei Sekunden aus. Zusätzlich prüft er alle Profile alle 15 Sekunden. Ein offenes Fenster hat Vorrang. Danach folgen Zeitboost, Handsollwert, eine Änderung am Thermostat, Abwesenheit, Gerätekomfort und Wochenplan bzw. Zeitfenster. Während einer kurzen Auslösung oder nach Ablauf des Boosts berechnet die Integration das dann gültige Profil. Zeitboosts gelten bis zum Ende oder bis zum nächsten Integrationsneustart. Die laufende Heizungsanlage benötigt weiterhin pro Thermostat einen zuständigen Sollwertgeber.
+Änderungen an Fensterkontakten, Personen, Schaltern, Wochenplan oder externer Sollwertquelle wertet HeizkreisPilot nach etwa zwei Sekunden aus. Zusätzlich prüft er alle Profile alle 15 Sekunden. Ein offenes Fenster hat Vorrang. Danach folgen Zeitboost, Handsollwert, eine Änderung am Thermostat, Abwesenheit, Gerätekomfort und Wochenplan bzw. Zeitfenster. Während einer kurzen Auslösung oder nach Ablauf des Boosts berechnet die Integration das dann gültige Profil. Ein laufender Boost und ein von Hand gewählter Wert bleiben über ein Neuladen und einen Neustart bis zu ihrem Ende erhalten. Die laufende Heizungsanlage benötigt weiterhin pro Thermostat einen zuständigen Sollwertgeber.
 
 Das Profil eines Raums gehört zum Gerät des Raums: Neben Thermostat und Entscheidungssensor erscheinen dort **Profilsollwert** und **Grund für Sollwert**. **Boost endet**, **Übersteuerung endet** und der korrigierte Heizkörper-Sollwert stehen im Bereich **Diagnose** der Geräteseite. Ein Heizkörperthermostat hat ein eigenes Gerät. Diese Entitäten lassen sich als native HA-Kacheln zu einem Dashboard hinzufügen. Die Attribute des Profilsollwerts nennen außerdem die verbleibenden Boost-Minuten und ob der Thermostat den Sollwert bestätigt hat. Die übrigen Profilsensoren tragen keine Attribute.
 
@@ -113,24 +113,66 @@ Das Wärmemodell nutzt Außen- und Vorlauftemperatur für das Lernen. Es überni
 
 Störungen erscheinen unter **Einstellungen → Reparaturen**: ein Raumfühler ohne brauchbaren Wert, ein Raum, der trotz Heizen nicht wärmer wird, ein Ventil, das nicht wie befohlen schaltet, und eine druckgeregelte Pumpe, die nicht erreichbar ist oder den Sollwert nicht übernimmt. Jeder Hinweis nennt Raum bzw. Gerät und verschwindet von selbst, sobald die Ursache behoben ist. Ein Neustart von Home Assistant löscht ihn nicht: Er bleibt, bis die Regelung sieht, dass die Störung vorbei ist – die Pumpe ist wieder erreichbar, der Fühler liefert wieder Werte, das Ventil hat wieder bestätigt geschaltet. Ein Ventilhinweis, den nichts bestätigt oder widerlegt, weil der Raum keine Wärme braucht, verschwindet nach 24 Stunden. Diese Hinweise gibt es nur im aktiven Betrieb. Dazu kommt ein Hinweis, wenn ein Thermostat den gesendeten Sollwert nicht behält: Braucht er innerhalb von 15 Minuten drei Wiederholungen, weil er den Wert nicht übernimmt oder auf einen anderen zurückspringt, nennt der Hinweis das Gerät. Er verschwindet, sobald der Sollwert 15 Minuten hält. Der Binärsensor **Störung** ist an, solange ein Hinweis von HeizkreisPilot offen ist, und eignet sich für eine eigene Benachrichtigung.
 
-## Übersicht im Dashboard
+## Dashboard mit allen Einstellungen
 
-**Konfigurieren → Übersicht fürs Dashboard (Vorlage)** erzeugt ein Dashboard für genau deine Anlage. Es verwendet nur Standard-Karten von Home Assistant:
+HeizkreisPilot bringt eine eigene Karte mit. Sie zeigt die ganze Anlage und stellt alles ein, was im Alltag gebraucht wird. Neue Räume, Heizkörper und Pumpen erscheinen von selbst.
 
-- je Heizkreis eine Spalte mit allen Räumen: Ist-Temperatur, Sollwert mit Plus und Minus und darunter die Regelung, zum Beispiel „Heizt an · 22:00 → 23 °C“ mit dem nächsten erwarteten Sollwertwechsel,
-- Heizkörperthermostate mit dem Grund für ihren Sollwert,
-- unter **Anlage** die Betriebsart, Störung, je Pumpe **Soll** (was die Regelung verlangt: An/Aus bzw. Soll-Förderhöhe) und **Ist** (was die Pumpe meldet), die Nachtabsenkung sowie Außen- und Vorlauftemperatur,
-- die wichtigsten Werte zusätzlich als Plaketten am oberen Rand.
+**Übersicht.** Jeder Raum ist eine Kachel:
 
-So kommt die Vorlage ins Dashboard:
+- Ist-Temperatur und was die Regelung gerade tut (heizt, wartet, Fenster offen, Boost · noch 24 min),
+- Sollwert mit **−** und **+**,
+- **Boost** bzw. **Boost aus**, **Zurück zum Plan** nach einer Änderung von Hand,
+- die nächste Schaltzeit, zum Beispiel „22:00 → 23,0“,
+- **Einstellen ›** öffnet alles zum Raum.
 
-1. Den ganzen Text im Feld **Vorlage** markieren und kopieren.
+Oben stehen Betriebsart, Störung, Pumpe, Außen- und Vorlauftemperatur. Unter **Anlage** liegen Pumpe, Nachtabsenkung und Betrieb.
+
+**− und + an der Kachel.** Hat der Raum eine feste Temperatur, ändert die Taste diese Temperatur dauerhaft. Hat der Raum Zeiten, Anwesenheit oder eine andere Regel, gilt der Wert 2 Stunden (oder die beim Raum eingestellte Haltezeit) und danach wieder der Plan. **Zurück zum Plan** beendet das sofort.
+
+**Einstellen beim Raum.**
+
+| Abschnitt | Was du einstellst |
+|---|---|
+| Temperatur | Raum heizen ein/aus, Zuhause-Temperatur, wer hier wohnt, Temperatur wenn niemand da ist, Wartezeit bis zum Absenken, wie lange eine Änderung am Thermostat gilt. |
+| Boost | Sofort starten für 30 Minuten, 1 oder 2 Stunden. Boost-Temperatur und Dauer des Boost-Knopfs. |
+| Zeiten | Wochenplan als Balken und Liste. Zeit hinzufügen, ändern, löschen; Tage wählen. |
+| Fenster | Fensterkontakte wählen, Temperatur beim Lüften, Wartezeit nach dem Öffnen. |
+
+**Einstellen bei der Anlage.** Aktiv regeln oder nur beobachten, Störungen, Nachtabsenkung, Förderhöhen und Nachtbetrieb der Pumpe. **Alle zurück zum Plan** beendet Boost und Änderungen von Hand in allen Räumen. **Zeiten kopieren** überträgt den Wochenplan eines Raums auf andere.
+
+Geänderte Werte sammelt der Dialog, bis du unten **Speichern** tippst. Dabei gelten dieselben Prüfungen wie im Dialog **Konfigurieren**. Das Einschalten der aktiven Regelung verlangt die Bestätigung, dass die bisherigen Regler beendet sind. Einstellen und Speichern können nur Administratoren. Alle anderen Benutzer sehen die Kacheln und bedienen −, + und Boost.
+
+Fühler, Ventile, neue Räume, Heizkreise und Pumpen richtest du weiterhin unter **Konfigurieren** ein; die Karte verlinkt dorthin.
+
+### Karte ins Dashboard holen
+
+Eigenes Dashboard:
+
+1. **Konfigurieren → Dashboard mit allen Einstellungen (Vorlage)** öffnen, den ganzen Text im Feld **Vorlage** markieren und kopieren.
 2. **Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von Grund auf**.
 3. Das neue Dashboard öffnen, Stift oben rechts → ⋮ → **Raw-Konfigurationseditor**, alles ersetzen und speichern.
 
-Die Vorlage ist eine Momentaufnahme. Nach neuen Räumen, Pumpen oder Heizkreisen holst du sie neu. Eigene Änderungen am Dashboard bleiben, solange du es nicht wieder überschreibst.
+Vorhandenes Dashboard: **Karte hinzufügen** und nach „HeizkreisPilot“ suchen. Als YAML:
 
-Dafür gibt es am Gerät der Integration drei Statuswerte: **Aktive Regelung** (an im aktiven Betrieb), **Störung** und **Nachtabsenkung** (Zeitfenster und Absenkung, nur wenn eine eingetragen ist). Der Entscheidungssensor jedes Raums zeigt seinen Zustand in Klartext (Heizt an, Heizt, Heizt durch, Wartet, Pausiert, Aus, Notbetrieb ohne Fühler) und im Attribut `next_change` den nächsten Sollwertwechsel. Der Statussensor einer Relaispumpe zeigt **An** oder **Aus**.
+```yaml
+type: custom:heizkreispilot-card
+```
+
+Mit `sections` zeigt eine Karte nur einen Teil, zum Beispiel `sections: [rooms]`. Möglich sind `rooms` (Fußbodenheizung), `radiators` (Heizkörper) und `plant` (Anlage).
+
+Die Vorlage musst du nur einmal einfügen. Ein Dashboard aus einer älteren Version (bis 0.8.4) bleibt bestehen und zeigt weiter die Standard-Karten; für die neue Karte fügst du die Vorlage einmal neu ein. Zeigt das Dashboard nach einem Update statt der Karte eine Fehlermeldung, lade die Seite einmal neu oder schließe die Handy-App ganz und öffne sie wieder.
+
+### Aktionen für Automationen
+
+| Aktion | Wirkung |
+|---|---|
+| `heizkreispilot.boost` | Startet den Boost für die gewählten Thermostate. `minutes` (1–240) ist optional; ohne Angabe gilt die Dauer des Raums. |
+| `heizkreispilot.resume` | Beendet Boost und Änderung von Hand. Ohne Thermostat gilt es für alle Räume. |
+| `heizkreispilot.set_temperature` | Stellt die Temperatur wie **−** und **+** an der Kachel. |
+
+Die Aktionen gelten für Räume und Heizkörper, deren Sollwert HeizkreisPilot berechnet.
+
+Am Gerät der Integration gibt es drei Statuswerte: **Aktive Regelung** (an im aktiven Betrieb), **Störung** und **Nachtabsenkung** (Zeitfenster und Absenkung, nur wenn eine eingetragen ist). Der Entscheidungssensor jedes Raums zeigt seinen Zustand in Klartext (Heizt an, Heizt, Heizt durch, Wartet, Pausiert, Aus, Notbetrieb ohne Fühler) und im Attribut `next_change` den nächsten Sollwertwechsel. Der Statussensor einer Relaispumpe zeigt **An** oder **Aus**.
 
 Jeder Raum erhält einen Entscheidungssensor. Seine Attribute zeigen unter anderem die vorhergesagte Mindest- und Höchsttemperatur, die geschätzte Wartezeit und die gemeldete Ventilstellung. Der Pumpensensor zeigt den angestrebten Zustand bzw. die Soll-Förderhöhe. Vorhersagen, Wartezeit, angeforderte Impulsdauer sowie Mess- und Korrekturwerte der Pumpe ändern sich fast bei jeder Aktualisierung. Sie sind live sichtbar, werden aber nicht in der HA-Datenbank aufgezeichnet. Den Verlauf der Entscheidungen zeichnet HA weiterhin auf. Eine in HA separat gemessene Leistung oder ein Wärmemengenzähler ist für eine Verbrauchsauswertung aussagekräftiger als Ventillaufzeit.
 

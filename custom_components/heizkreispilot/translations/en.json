@@ -26,7 +26,7 @@
           "rooms": "Rooms",
           "heating": "Heating: night setback, pump & circuits",
           "operation": "Operating mode: observe or control",
-          "dashboard": "Overview for a dashboard (template)"
+          "dashboard": "Dashboard with all settings (template)"
         }
       },
       "operation": {
@@ -201,9 +201,9 @@
             }
           },
           "boost": {
-            "name": "Timed boost",
+            "name": "Boost",
             "data": {
-              "boost": "Boost trigger (off → on)",
+              "boost": "Boost trigger (off → on, optional)",
               "boost_temp": "Boost temperature (°C)",
               "boost_minutes": "Boost duration (minutes)"
             }
@@ -378,8 +378,8 @@
         }
       },
       "dashboard": {
-        "title": "Overview for a dashboard",
-        "description": "This template shows all rooms with current and target temperature, the control state, pump and faults. It matches your installation and uses built-in cards only.\n\n1. Select the whole text in the field and copy it.\n2. Settings → Dashboards → Add dashboard → New dashboard from scratch.\n3. Open the new dashboard, pencil at the top right → ⋮ → Raw configuration editor, replace everything and save.\n\nFetch the template here again after adding rooms or pumps.",
+        "title": "Dashboard with all settings",
+        "description": "The **HeizkreisPilot** card shows every room as a tile: temperature, boost, windows and the next switching time. **Settings** opens everything about the room – temperatures, boost, weekly plan and windows. **Installation** holds the night setback, the pump and the operating mode. New rooms appear by themselves.\n\n**Create a dashboard of its own**\n1. Select the whole text in the field and copy it.\n2. Settings → Dashboards → Add dashboard → New dashboard from scratch.\n3. Open the new dashboard, pencil at the top right → ⋮ → Raw configuration editor, replace everything and save.\n\n**Or in an existing dashboard:** add a card and search for “HeizkreisPilot”.\n\nIf an error shows instead of the card, reload the page once or close the mobile app completely and open it again.",
         "data": {
           "yaml": "Template"
         },
@@ -488,7 +488,7 @@
           "source_paused": "External rule paused",
           "source_unavailable": "External source unavailable",
           "error": "Error",
-          "override": "Changed at thermostat"
+          "override": "Changed by hand"
         }
       },
       "boost_end": {
@@ -577,6 +577,57 @@
     "alarm_pump_write": {
       "title": "Pump does not accept the setpoint",
       "description": "{message}\n\nThe notice disappears by itself once the pump confirms a setpoint."
+    }
+  },
+  "services": {
+    "boost": {
+      "name": "Start boost",
+      "description": "Heats the rooms to their boost temperature for a while. A running boost is replaced.",
+      "fields": {
+        "entity_id": {
+          "name": "Thermostats",
+          "description": "Thermostats of the rooms or radiators HeizkreisPilot leads."
+        },
+        "minutes": {
+          "name": "Duration",
+          "description": "Empty = the duration set for the room (otherwise 60 minutes)."
+        }
+      }
+    },
+    "resume": {
+      "name": "Back to plan",
+      "description": "Ends the boost and a change made by hand. The rooms follow presence and times again.",
+      "fields": {
+        "entity_id": {
+          "name": "Thermostats",
+          "description": "Empty = all rooms and radiators."
+        }
+      }
+    },
+    "set_temperature": {
+      "name": "Set temperature",
+      "description": "Sets the temperature of a room like the card does. A room with one fixed temperature keeps the value. A room with times or presence holds it for a while and then follows the plan again.",
+      "fields": {
+        "entity_id": {
+          "name": "Thermostat",
+          "description": "Thermostat of the room or radiator."
+        },
+        "temperature": {
+          "name": "Temperature",
+          "description": "New target temperature."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "HeizkreisPilot is not loaded right now."
+    },
+    "no_rules": {
+      "message": "{entity} has no rules of its own. Open the room in the card and save its temperature."
+    },
+    "temperature_range": {
+      "message": "The temperature must be between 5 and 35 °C."
     }
   }
 }

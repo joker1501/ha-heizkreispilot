@@ -28,5 +28,16 @@
         "default": "mdi:timer-outline"
       }
     }
+  },
+  "services": {
+    "boost": {
+      "service": "mdi:fire"
+    },
+    "resume": {
+      "service": "mdi:restore"
+    },
+    "set_temperature": {
+      "service": "mdi:thermometer"
+    }
   }
 }

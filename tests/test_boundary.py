@@ -341,6 +341,112 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         with patch(path + ".time.time", return_value=2800):
             self.assertEqual(manager.native_target("room", rule)[:2], ("manual", 24))
 
+    async def test_boost_by_hand_and_back_to_plan(self):
+        manager = self.rt.comfort
+        rule = {"name": "Bath", "target": "climate.trv", "home": 21}
+        manager.rules = {"r": rule}
+        path = manager.__class__.__module__
+        with patch(path + ".time.time", return_value=1000):
+            # No values of its own: an hour, two degrees above home.
+            manager.boost("r")
+            phase, value, details = manager.native_target("r", rule)
+            self.assertEqual(
+                (phase, value, details["boost_remaining_minutes"]), ("boost", 23, 60)
+            )
+            manager.boost("r", 9999)  # never longer than four hours
+            self.assertEqual(manager.boost_end["r"], 1000 + 240 * 60)
+            rule.update(boost_temp=26, boost_minutes=20)
+            manager.boost("r")
+            self.assertEqual(manager.native_target("r", rule)[:2], ("boost", 26))
+            self.assertEqual(manager.boost_end["r"], 1000 + 20 * 60)
+            # A reload in between does not end it.
+            await manager.save()
+            restarted = manager.__class__(self.rt)
+            restarted.rules = manager.rules
+            await restarted.load()
+            self.assertEqual(restarted.boost_end, {"r": 2200})
+            # Back to the plan ends the boost and a change made by hand.
+            manager.override["r"] = (25, 5000)
+            manager.resume("r")
+            self.assertEqual(manager.native_target("r", rule)[:2], ("fixed", 21))
+            self.assertEqual((manager.boost_end, manager.override), ({}, {}))
+        with patch(path + ".time.time", return_value=3000):
+            # An ended boost is not restored.
+            await restarted.save()
+            late = manager.__class__(self.rt)
+            late.rules = manager.rules
+            await late.load()
+            self.assertEqual(late.boost_end, {})
+
+    async def test_setpoint_chosen_in_the_card_is_held_then_the_plan_returns(self):
+        manager = self.rt.comfort
+        rule = {"name": "Bath", "target": "climate.trv", "home": 21}
+        manager.rules = {"r": rule}
+        path = manager.__class__.__module__
+        with patch(path + ".time.time", return_value=1000):
+            # Held although the room names no hold time: two hours.
+            manager.hold("r", 23.5)
+            phase, value, details = manager.native_target("r", rule)
+            self.assertEqual((phase, value), ("override", 23.5))
+            self.assertEqual(details["override_remaining_minutes"], 120)
+            await manager.save()
+            restarted = manager.__class__(self.rt)
+            restarted.rules = manager.rules
+            await restarted.load()
+            self.assertEqual(restarted.override, {"r": (23.5, 8200)})
+            self.assertEqual(restarted.native_target("r", rule)[0], "override")
+            # The room's own time counts when it has one.
+            rule["override_minutes"] = 30
+            manager.hold("r", 22)
+            self.assertEqual(manager.override["r"], (22, 2800))
+            del rule["override_minutes"]
+            # A change at the thermostat itself is not held without that time.
+            manager.chosen.clear()
+            self.assertEqual(manager.native_target("r", rule)[:2], ("fixed", 21))
+            self.assertEqual(manager.override, {})
+            manager.hold("r", 23.5)
+        with patch(path + ".time.time", return_value=1000 + 121 * 60):
+            self.assertEqual(manager.native_target("r", rule)[:2], ("fixed", 21))
+            self.assertEqual((manager.override, manager.chosen), ({}, set()))
+
+    async def test_changed_rule_values_need_no_new_start(self):
+        rt = self.rt
+        rule = {"name": "Bath", "target": "climate.trv", "home": 21}
+        rt.profile = {**self.cfg, "comfort": {"r": rule}}
+        rt.comfort.rules = rt.profile["comfort"]
+        rt.running = True
+        rt.comfort.boost_end["r"] = 10**10
+        rt.comfort.since["r"] = 5
+
+        def changed(**fields):
+            return {**rt.profile, "comfort": {"r": {**rule, **fields}}}
+
+        # Temperatures, times and contacts are taken over while all keeps running.
+        slots = [{"days": ["mon"], "start": "06:00", "end": "08:00", "temperature": 23}]
+        new = changed(home=22, slots=slots, windows=["binary_sensor.w"], window_temp=15)
+        self.assertTrue(rt.adopt(new, True))
+        self.assertIs(rt.profile, new)
+        self.assertIs(rt.comfort.rules, new["comfort"])
+        self.assertEqual(
+            (rt.comfort.boost_end["r"], rt.comfort.since["r"]), (10**10, 5)
+        )
+        # Whatever adds, removes or renames an entity, or changes what is
+        # switched, starts anew.
+        for other in (
+            changed(name="Bathroom"),
+            changed(target="climate.other"),
+            changed(override_minutes=30),
+            changed(boost="switch.fan", boost_temp=25, boost_minutes=30),
+            changed(radiator={"sensor": "sensor.x"}),
+            {**rt.profile, "comfort": {}},
+            {**rt.profile, "setback": {"start": "22:00", "end": "06:00", "delta": 1}},
+        ):
+            self.assertFalse(rt.adopt(other, True))
+        self.assertFalse(rt.adopt(new, False))  # the operating mode
+        self.assertIs(rt.profile, new)
+        rt.running = False
+        self.assertFalse(rt.adopt(changed(home=23), True))
+
     async def test_radiator_feedback_and_stale_sensor_fallback(self):
         manager = self.rt.comfort
         self.state("sensor.room", "23.5", unit="°C")

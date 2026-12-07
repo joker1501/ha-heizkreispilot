@@ -8,10 +8,13 @@ import logging
 from pathlib import Path
 import shutil
 import tempfile
+import types
 
 from homeassistant import bootstrap, runner
 from homeassistant.components import persistent_notification
+from homeassistant.components.frontend import DATA_EXTRA_MODULE_URL
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.util.yaml import parse_yaml
 from homeassistant.helpers import (
     device_registry as dr,
@@ -510,17 +513,11 @@ async def run(folder):
         assert alarm.is_persistent and alarm.active, alarm
         entry.runtime_data.sync_alarm(None, "fbh_valve_test_valve", None)
         assert not issues.async_get_issue(DOMAIN, conflict).is_persistent
-        # The overview for a dashboard names only entities that exist.
+        # The dashboard template holds the card; the card finds the rooms itself.
         form = await open_step("dashboard")
         text = suggested(form["data_schema"])["yaml"]
         (view,) = parse_yaml(text)["views"]
-        cards = [card for part in view["sections"] for card in part["cards"]]
-        shown = [card["entity"] for card in cards if "entity" in card]
-        shown += [item["entity"] for item in view["badges"]]
-        assert thermostat in shown and fault in shown, shown
-        assert "climate.test_radiator" in shown, shown
-        missing = [entity for entity in shown if hass.states.get(entity) is None]
-        assert not missing, missing
+        assert view["cards"] == [{"type": "custom:heizkreispilot-card"}], view
         setback = registry.async_get_entity_id(
             "sensor", DOMAIN, f"{entry.entry_id}_hub_setback"
         )
@@ -528,6 +525,153 @@ async def run(folder):
         before = dict(entry.options)
         done = await configure(form["flow_id"], {"yaml": text})
         assert done["type"] == "create_entry" and entry.options == before, done
+
+        # The card is served and loaded together with the frontend.
+        api = importlib.import_module(f"custom_components.{DOMAIN}.api")
+        urls = hass.data[DATA_EXTRA_MODULE_URL].urls
+        assert any(url.startswith(api.CARD_URL + "?v=") for url in urls), urls
+        assert api.CARD_FILE.is_file()
+
+        class Connection:
+            """What a browser would receive."""
+
+            def __init__(self, admin=True):
+                self.user = types.SimpleNamespace(is_admin=admin)
+                self.subscriptions = {}
+                self.replies = []
+
+            def send_result(self, ident, result=None):
+                self.replies.append(("ok", result))
+
+            def send_error(self, ident, code, message, **details):
+                self.replies.append((code, message))
+
+            def send_message(self, message):
+                self.replies.append(("event", message["event"]))
+
+        async def card_save(**changes):
+            connection = Connection()
+            api.save(hass, connection, {"id": 1, "type": DOMAIN + "/save", **changes})
+            await hass.async_block_till_done()
+            return connection.replies[-1]
+
+        # It learns of every room with entities that exist, also without rights.
+        viewer = Connection(admin=False)
+        api.subscribe(hass, viewer, {"id": 7, "type": DOMAIN + "/subscribe"})
+        shown = viewer.replies[-1][1]
+        assert shown["loaded"] and not shown["admin"], shown
+        tiles = {room["id"]: room for room in shown["rooms"]}
+        assert list(tiles) == ["room_" + room_key, "rule_" + radiator_key], tiles
+        tile = tiles["room_" + room_key]
+        assert (tile["kind"], tile["climate"]) == ("floor", thermostat), tile
+        for room in tiles.values():
+            for field in ("climate", "phase", "target"):
+                assert hass.states.get(room[field]), (field, room)
+        assert hass.states.get(tile["decision"]) and hass.states.get(shown["problem"])
+        try:
+            api.save(hass, viewer, {"id": 8, "type": DOMAIN + "/save", "rooms": {}})
+            raise AssertionError("a viewer changed settings")
+        except Unauthorized:
+            pass
+
+        # Temperatures and times of a room are stored while everything runs on.
+        running = entry.runtime_data
+        times = [{"days": ["sun", "sat"], "start": "08:00", "end": "22:00"}]
+        times[0]["temperature"] = 22.5
+        reply = await card_save(
+            rooms={"rule_" + radiator_key: {"home": 20.5, "slots": times}}
+        )
+        assert reply == ("ok", None), reply
+        stored = entry.options["profile"]["comfort"][radiator_key]
+        assert stored["home"] == 20.5 and stored["slots"][0]["days"] == ["sat", "sun"]
+        assert stored["override_minutes"] == 45 and stored["radiator"], stored
+        assert entry.runtime_data is running and running.profile is not profile
+        assert viewer.replies[-1][1]["rooms"][1]["settings"]["home"] == 20.5
+        for wrong, code in (
+            ({"rule_" + radiator_key: {"home": 50}}, "numeric_range"),
+            ({"rule_" + radiator_key: {"target": "climate.x"}}, "invalid_profile"),
+            ({"room_missing": {"home": 20}}, "invalid_profile"),
+        ):
+            assert (await card_save(rooms=wrong))[0] == code, (wrong, code)
+        assert entry.options["profile"]["comfort"][radiator_key] == stored
+
+        # Boost and back to plan are services; a boost outlasts a reload.
+        radiator_report = "comfort_" + radiator_key
+        radiator_only = {"entity_id": ["climate.test_radiator"]}
+        await hass.services.async_call(DOMAIN, "resume", {}, blocking=True)
+        assert running.reports[radiator_report]["phase"] != "override"
+        await hass.services.async_call(
+            DOMAIN, "boost", {**radiator_only, "minutes": 20}, blocking=True
+        )
+        report = running.reports[radiator_report]
+        assert (report["phase"], report["target_celsius"]) == ("boost", 22.5), report
+        assert report["boost_remaining_minutes"] == 20, report
+        # The night setback belongs to the valve control, which starts anew.
+        night = {"start": "21:00", "end": "05:00", "delta": 1}
+        reply = await card_save(setback={**night, "delta": 1.5})
+        assert reply == ("ok", None) and entry.runtime_data is not running, reply
+        assert hass.states.get(setback).state == "21:00–05:00 · −1.5 °C"
+        assert viewer.replies[-1][1]["setback"]["delta"] == 1.5, viewer.replies[-1]
+        await entry.runtime_data.comfort.update(None)
+        assert entry.runtime_data.reports[radiator_report]["phase"] == "boost"
+        await hass.services.async_call(DOMAIN, "resume", radiator_only, blocking=True)
+        assert entry.runtime_data.reports[radiator_report]["phase"] != "boost"
+        assert (await card_save(setback=night)) == ("ok", None)
+        try:
+            await hass.services.async_call(
+                DOMAIN, "boost", {"entity_id": ["climate.unknown"]}, blocking=True
+            )
+            raise AssertionError("boost of a thermostat without rules")
+        except ServiceValidationError as exc:
+            assert exc.translation_key == "no_rules", exc
+        # Plus and minus of a tile: a room that follows a plan holds the value
+        # for a while, a room with one fixed temperature keeps it.
+        hass.states.async_set("binary_sensor.window", "off")
+        room_rule = next(
+            key
+            for key, rule in entry.options["profile"]["comfort"].items()
+            if rule["target"] == thermostat
+        )
+        choose = {"entity_id": thermostat, "temperature": 23}
+        await hass.services.async_call(DOMAIN, "set_temperature", choose, blocking=True)
+        report = entry.runtime_data.reports["comfort_" + room_rule]
+        assert (report["phase"], report["target_celsius"]) == ("override", 23), report
+        assert report["override_remaining_minutes"] == 120, report
+        assert hass.states.get(thermostat).attributes["temperature"] == 23
+        assert entry.options["profile"]["comfort"][room_rule]["home"] != 23
+        planned = deepcopy(dict(entry.options))
+        fixed = deepcopy(planned)
+        rule = fixed["profile"]["comfort"][room_rule]
+        fixed["profile"]["comfort"][room_rule] = {
+            k: rule[k] for k in ("name", "target", "home")
+        }
+        hass.config_entries.async_update_entry(entry, options=fixed)
+        await hass.async_block_till_done()
+        running = entry.runtime_data
+        choose["temperature"] = 22.5
+        await hass.services.async_call(DOMAIN, "set_temperature", choose, blocking=True)
+        await hass.async_block_till_done()
+        assert entry.options["profile"]["comfort"][room_rule]["home"] == 22.5
+        assert entry.runtime_data is running, "a new temperature restarted the control"
+        report = running.reports["comfort_" + room_rule]
+        assert (report["phase"], report["target_celsius"]) == ("fixed", 22.5), report
+        assert hass.states.get(thermostat).attributes["temperature"] == 22.5
+        try:
+            await hass.services.async_call(
+                DOMAIN, "set_temperature", {**choose, "temperature": 50}, blocking=True
+            )
+            raise AssertionError("a temperature outside the range was taken")
+        except ServiceValidationError as exc:
+            assert exc.translation_key == "temperature_range", exc
+        hass.config_entries.async_update_entry(entry, options=planned)
+        await hass.async_block_till_done()
+        hass.states.async_set("binary_sensor.window", "on")
+        await entry.runtime_data.comfort.update(None)
+        # Active control needs the confirmation and the checks of the dialog.
+        assert (await card_save(active=True))[0] == "handover_required"
+        code, detail = await card_save(active=True, handover=True)
+        assert code == "actuator_conflict" and "thermostat_ki_test" in detail, detail
+        assert entry.options["active"] is False
         flow = await hass.config_entries.options.async_init(entry.entry_id)
         flow = await configure(flow["flow_id"], {"next_step_id": "operation"})
         flow = await configure(flow["flow_id"], {"active": True, "handover": True})

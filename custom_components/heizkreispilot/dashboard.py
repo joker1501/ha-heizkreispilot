@@ -1,159 +1,174 @@
-"""Overview of the installation for a dashboard, from built-in cards only."""
+"""The installation as the dashboard card shows and changes it. No HA imports."""
 
-LABELS = {
-    "de": {
-        "title": "Heizung",
-        "rooms": "Räume",
-        "radiators": "Heizkörper",
-        "plant": "Anlage",
-        "control": "Regelung",
-        "reason": "Grund für Sollwert",
-        "target": "Soll",
-        "actual": "Ist",
-        "outdoor": "Außen",
-        "flow": "Vorlauf",
-        "problem": "Störung",
-        "active": "Aktive Regelung",
-        "setback": "Nachtabsenkung",
-    },
-    "en": {
-        "title": "Heating",
-        "rooms": "Rooms",
-        "radiators": "Radiators",
-        "plant": "Installation",
-        "control": "Control",
-        "reason": "Reason for setpoint",
-        "target": "target",
-        "actual": "actual",
-        "outdoor": "Outdoor",
-        "flow": "Flow",
-        "problem": "Fault",
-        "active": "Active control",
-        "setback": "Night setback",
-    },
-}
-MEASURED = ("measured_head", "measured_flow", "measured_power", "measured_rpm")
+from .layout import DAYS, require, valves_for
+
+# What the card may change. Which sensor, valve or thermostat belongs to a room
+# stays in the dialogs: those are checked against the running installation.
+RULE_FIELDS = (
+    "home",
+    "people",
+    "away",
+    "delay",
+    "slots",
+    "windows",
+    "window_temp",
+    "window_minutes",
+    "boost_temp",
+    "boost_minutes",
+    "override_minutes",
+)
+PUMP_FIELDS = (
+    "head_min",
+    "head_max",
+    "head_per_valve",
+    "night_head_max",
+    "night_start",
+    "night_end",
+    "deadband",
+)
+WHOLE = ("boost_minutes", "override_minutes")
 
 
-def tile(entity, name=None, columns=12, **extra):
-    card = {"type": "tile", "entity": entity}
-    if name:
-        card["name"] = name
-    return {**card, **extra, "grid_options": {"columns": columns}}
-
-
-def thermostat(entity, name):
-    """Room temperature, heating state and the setpoint with its buttons."""
-    return tile(
-        entity,
-        name,
-        state_content=["hvac_action", "current_temperature"],
-        features=[{"type": "target-temperature"}],
-    )
-
-
-def pair(cards):
-    """Two short tiles share a row, a single one takes it."""
-    cards = [card for card in cards if card]
-    for card in cards:
-        card["grid_options"] = {"columns": 6 if len(cards) > 1 else 12}
-    return cards
-
-
-def badge(entity, name=None):
-    item = {"type": "entity", "entity": entity}
-    if name:
-        item.update(name=name, show_name=True)
-    return item
-
-
-def section(title, cards):
-    heading = {"type": "heading", "heading": title, "heading_style": "title"}
-    return {"type": "grid", "cards": [heading, *cards]}
-
-
-def overview(profile, find, bound, language="de"):
-    """Dashboard configuration for the rooms, radiators and pumps of a profile.
-
-    find(kind, key) gives the entity id of a thermostat or sensor of the
-    integration, or None while it does not exist. bound maps a room to the
-    profile that sets its thermostat."""
-    text = LABELS["de" if language.startswith("de") else "en"]
-
-    def by_name(pair):
-        return pair[1]["name"].casefold()
-
-    sections = []
-    circuits = profile["circuits"]
-    for circuit, item in circuits.items():
-        cards = []
-        rooms = (r for r in profile["rooms"].items() if r[1]["circuit"] == circuit)
-        for key, room in sorted(rooms, key=by_name):
-            if climate := find("climate", key):
-                cards.append(thermostat(climate, room["name"]))
-            decision = find("decision", key)
-            phase = find("phase", bound[key]) if key in bound else None
-            cards += pair(
-                [
-                    decision
-                    and tile(
-                        decision,
-                        text["control"],
-                        state_content=["state", "next_change"],
-                    ),
-                    phase and tile(phase, text["reason"]),
-                ]
-            )
-        if cards:
-            title = item["name"] if len(circuits) > 1 else text["rooms"]
-            sections.append(section(title, cards))
-
-    cards = []
-    comfort = profile.get("comfort", {})
-    for key, rule in sorted(comfort.items(), key=by_name):
-        if key in bound.values():
-            continue
-        cards.append(thermostat(rule["target"], rule["name"]))
-        if phase := find("phase", key):
-            cards.append(tile(phase, text["reason"]))
-    if cards:
-        sections.append(section(text["radiators"], cards))
-
-    badges, state = [], []
-    for kind in ("active", "problem"):
-        if entity := find(kind):
-            badges.append(badge(entity, text[kind]))
-            state.append(tile(entity, text[kind]))
-    cards = pair(state)
-    for key, pump in profile["pumps"].items():
-        # The status sensor carries what the controller wants: on or off for a
-        # relay, the head in metres for a pressure pump. The pump entity beside
-        # it shows what is set.
-        status = find("pump", key)
-        if status:
-            wanted = f"{pump['name']} · {text['target']}"
-            badges.append(badge(status, wanted))
-            cards.append(tile(status, wanted))
-        cards.append(tile(pump["entity"], f"{pump['name']} · {text['actual']}"))
-        cards += [tile(pump[f], columns=6) for f in MEASURED if pump.get(f)]
-    if setback := find("setback"):
-        badges.append(badge(setback, text["setback"]))
-        cards.append(tile(setback, text["setback"]))
-    shared = []
-    for field in ("outdoor", "flow"):
-        if profile.get(field):
-            badges.append(badge(profile[field], text[field]))
-            shared.append(tile(profile[field], text[field]))
-    cards += pair(shared)
-    sections.append(section(text["plant"], cards))
-
+def template(language="de"):
+    """A dashboard view that holds the card; the card finds the rooms itself."""
+    title = "Heizung" if language.startswith("de") else "Heating"
     view = {
-        "type": "sections",
-        "title": text["title"],
+        "title": title,
         "path": "heizung",
         "icon": "mdi:heating-coil",
-        "max_columns": 3,
-        "badges": badges,
-        "sections": sections,
+        "type": "panel",
+        "cards": [{"type": "custom:heizkreispilot-card"}],
     }
     return {"views": [view]}
+
+
+def describe(profile, find, thermostats, active):
+    """Rooms, radiators and the installation with their entities and settings.
+
+    find(kind, key) gives the entity id of a sensor of the integration, or None
+    while it does not exist. thermostats maps the thermostat that carries a
+    room's setpoint to that room."""
+    comfort = profile.get("comfort", {})
+    by_room = {room: target for target, room in thermostats.items()}
+    bound = {
+        thermostats[rule["target"]]: key
+        for key, rule in comfort.items()
+        if rule["target"] in thermostats
+    }
+
+    def rule_part(key):
+        if key is None:
+            return {"rule": None, "settings": None, "phase": None, "target": None}
+        return {
+            "rule": key,
+            "settings": comfort[key],
+            "phase": find("phase", key),
+            "target": find("target", key),
+        }
+
+    rooms = []
+    for key, room in profile["rooms"].items():
+        rooms.append(
+            {
+                "id": "room_" + key,
+                "name": room["name"],
+                "kind": "floor",
+                "circuit": room["circuit"],
+                "climate": by_room.get(key),
+                "valve": room["valve"],
+                "decision": find("decision", key),
+                **rule_part(bound.get(key)),
+            }
+        )
+    for key, rule in comfort.items():
+        if key not in bound.values():
+            rooms.append(
+                {
+                    "id": "rule_" + key,
+                    "name": rule["name"],
+                    "kind": "radiator",
+                    "circuit": None,
+                    "climate": rule["target"],
+                    "valve": None,
+                    "decision": None,
+                    **rule_part(key),
+                }
+            )
+    pumps = [
+        {
+            **pump,
+            "key": key,
+            "status": find("pump", key),
+            "valves": valves_for(profile, pump),
+        }
+        for key, pump in profile["pumps"].items()
+    ]
+    return {
+        "active": active,
+        "circuits": {key: item["name"] for key, item in profile["circuits"].items()},
+        "rooms": rooms,
+        "pumps": pumps,
+        "setback": profile.get("setback"),
+        "outdoor": profile.get("outdoor"),
+        "flow": profile.get("flow"),
+        "problem": find("problem"),
+    }
+
+
+def change_rule(rule, patch):
+    """Apply what the card changed to a room's rules. An empty value removes."""
+    require(
+        isinstance(patch, dict) and set(patch) <= set(RULE_FIELDS), "invalid_profile"
+    )
+    # A thermostat that follows another one has no rules of its own.
+    require(not rule.get("reference"), "conflicting_profile")
+    for field, value in patch.items():
+        if field in WHOLE and type(value) is float and value.is_integer():
+            value = int(value)
+        if field == "slots" and isinstance(value, list):
+            value = [
+                {**item, "days": [d for d in DAYS if d in item["days"]]}
+                if isinstance(item, dict) and isinstance(item.get("days"), list)
+                else item
+                for item in value
+            ]
+        if (
+            value is None
+            or value == ""
+            or value == []
+            or (field == "override_minutes" and not value)
+        ):
+            # Left empty: the rule is off. A 0 is a value (no waiting time).
+            rule.pop(field, None)
+        else:
+            rule[field] = value
+    if not rule.get("people") and not rule.get("home_signal"):
+        # Nobody to be away: the lower target has no meaning.
+        rule.pop("away", None)
+        rule.pop("delay", None)
+    if not rule.get("windows"):
+        rule.pop("window_temp", None)
+        rule.pop("window_minutes", None)
+    return rule
+
+
+def change_pump(pump, patch):
+    """Heads, night limit and threshold of a pressure pump."""
+    require(
+        isinstance(patch, dict)
+        and set(patch) <= set(PUMP_FIELDS)
+        and pump.get("kind") == "pressure",
+        "invalid_profile",
+    )
+    pump.update(patch)
+    return pump
+
+
+def change_setback(profile, night):
+    """Night setback of the heat source; none or a difference of 0 removes it."""
+    require(night is None or isinstance(night, dict), "invalid_profile")
+    if not night or not night.get("delta"):
+        profile.pop("setback", None)
+    else:
+        profile["setback"] = dict(night)
+    return profile

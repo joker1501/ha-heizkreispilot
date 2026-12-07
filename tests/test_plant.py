@@ -310,19 +310,16 @@ class SystemTests(unittest.TestCase):
         self.assertEqual(tick(controller, 5), [2.0, 2.6])
         self.assertEqual(tick(controller, 61), [2.0, 2.6, 2.3])
 
-    def test_dashboard_overview_follows_the_installation(self):
+    def test_card_shows_every_room_with_what_exists(self):
         self.cfg["comfort"] = {
             "x": {"name": "a", "target": "climate.a", "home": 21},
             "y": {"name": "Bath radiator", "target": "climate.trv", "home": 22},
         }
         self.cfg["outdoor"] = "sensor.outdoor"
         own = {
-            ("climate", "a"): "climate.a",
-            ("climate", "b"): "climate.b",
             ("decision", "a"): "sensor.a_control",
-            ("decision", "b"): "sensor.b_control",
-            ("decision", "c"): "sensor.c_control",
             ("phase", "x"): "sensor.a_reason",
+            ("target", "x"): "sensor.a_target",
             ("pump", "p"): "sensor.pump_target",
             ("problem", None): "binary_sensor.fault",
         }
@@ -330,50 +327,117 @@ class SystemTests(unittest.TestCase):
         def find(kind, key=None):
             return own.get((kind, key))
 
-        config = dashboard.overview(self.cfg, find, {"a": "x"}, "en-GB")
-        (view,) = config["views"]
-        self.assertEqual((view["type"], view["max_columns"]), ("sections", 3))
-        titles = [s["cards"][0]["heading"] for s in view["sections"]]
-        self.assertEqual(titles, ["East", "West", "Radiators", "Installation"])
-        east, west, radiators, plant = (s["cards"][1:] for s in view["sections"])
-        # A room: its thermostat with the setpoint buttons, then control and,
-        # with rules, the reason beside it.
+        shown = dashboard.describe(self.cfg, find, {"climate.a": "a"}, True)
+        rooms = {room["id"]: room for room in shown["rooms"]}
+        self.assertEqual(list(rooms), ["room_a", "room_b", "room_c", "rule_y"])
+        # A room with rules carries them and the sensors that tell its state.
+        a = rooms["room_a"]
         self.assertEqual(
-            [(c["entity"], c["grid_options"]["columns"]) for c in east],
-            [
-                ("climate.a", 12),
-                ("sensor.a_control", 6),
-                ("sensor.a_reason", 6),
-                ("climate.b", 12),
-                ("sensor.b_control", 12),
-            ],
-        )
-        self.assertEqual(east[0]["features"], [{"type": "target-temperature"}])
-        self.assertEqual(east[1]["state_content"], ["state", "next_change"])
-        # Room c has no thermostat entity yet: only what exists is shown.
-        self.assertEqual([c["entity"] for c in west], ["sensor.c_control"])
-        self.assertEqual(
-            [(c["entity"], c.get("name")) for c in radiators],
-            [("climate.trv", "Bath radiator")],
-        )
-        # The pump shows what the controller wants beside what is set.
-        self.assertEqual(
-            [(c["entity"], c.get("name")) for c in plant],
-            [
-                ("binary_sensor.fault", "Fault"),
-                ("sensor.pump_target", "Pump · target"),
-                ("switch.pump", "Pump · actual"),
-                ("sensor.outdoor", "Outdoor"),
-            ],
+            (a["kind"], a["circuit"], a["climate"], a["decision"], a["rule"]),
+            ("floor", "1", "climate.a", "sensor.a_control", "x"),
         )
         self.assertEqual(
-            [b["entity"] for b in view["badges"]],
-            ["binary_sensor.fault", "sensor.pump_target", "sensor.outdoor"],
+            (a["phase"], a["target"]), ("sensor.a_reason", "sensor.a_target")
         )
-        one = copy.deepcopy(self.cfg)
-        del one["circuits"]["2"], one["rooms"]["c"]
-        view = dashboard.overview(one, find, {}, "de")["views"][0]
-        self.assertEqual(view["sections"][0]["cards"][0]["heading"], "Räume")
+        self.assertEqual(a["settings"]["home"], 21)
+        # Room b has neither thermostat entity nor rules yet.
+        b = rooms["room_b"]
+        self.assertEqual((b["climate"], b["rule"], b["settings"]), (None, None, None))
+        # A thermostat of its own is a radiator, not a second tile of room a.
+        y = rooms["rule_y"]
+        self.assertEqual((y["kind"], y["climate"]), ("radiator", "climate.trv"))
+        (pump,) = shown["pumps"]
+        self.assertEqual(
+            (pump["key"], pump["status"], pump["valves"]),
+            ("p", "sensor.pump_target", ["switch.a", "switch.b"]),
+        )
+        self.assertEqual(shown["circuits"], {"1": "East", "2": "West"})
+        self.assertEqual(
+            (shown["active"], shown["problem"], shown["outdoor"], shown["setback"]),
+            (True, "binary_sensor.fault", "sensor.outdoor", None),
+        )
+        (view,) = dashboard.template("de-AT")["views"]
+        self.assertEqual((view["title"], view["type"]), ("Heizung", "panel"))
+        self.assertEqual(view["cards"], [{"type": "custom:heizkreispilot-card"}])
+
+    def test_card_changes_keep_the_installation_valid(self):
+        rule = {"name": "a", "target": "climate.a", "home": 21}
+        self.cfg["comfort"] = {"x": rule}
+        slots = [
+            {
+                "days": ["sat", "mon"],
+                "start": "06:00",
+                "end": "08:00",
+                "temperature": 23,
+            }
+        ]
+        dashboard.change_rule(
+            rule,
+            {
+                "home": 22.5,
+                "people": ["person.a"],
+                "away": 19,
+                "delay": 0,
+                "slots": slots,
+                "windows": ["binary_sensor.w"],
+                "window_temp": 14,
+                "window_minutes": 0,
+                "boost_temp": 25,
+                "boost_minutes": 45.0,
+                "override_minutes": 60,
+            },
+        )
+        layout.validate(self.cfg)
+        # A waiting time of 0 is a value; days come in the order of the week.
+        self.assertEqual((rule["delay"], rule["window_minutes"]), (0, 0))
+        self.assertEqual(rule["slots"][0]["days"], ["mon", "sat"])
+        self.assertIs(type(rule["boost_minutes"]), int)
+        # Emptied rules go, and what only belongs to them goes along.
+        dashboard.change_rule(
+            rule, {"people": [], "windows": None, "slots": [], "override_minutes": 0}
+        )
+        self.assertEqual(
+            rule,
+            {
+                "name": "a",
+                "target": "climate.a",
+                "home": 22.5,
+                "boost_temp": 25,
+                "boost_minutes": 45,
+            },
+        )
+        layout.validate(self.cfg)
+        # Bindings and unknown fields are not the card's to change.
+        for patch_ in (
+            {"target": "climate.b"},
+            {"boost": "switch.x"},
+            {"radiator": {}},
+        ):
+            with self.assertRaisesRegex(ValueError, "invalid_profile"):
+                dashboard.change_rule(dict(rule), patch_)
+        with self.assertRaisesRegex(ValueError, "conflicting_profile"):
+            dashboard.change_rule({**rule, "reference": "climate.b"}, {"home": 20})
+        for wrong in ({"home": None}, {"home": 40}, {"boost_minutes": 500}):
+            self.cfg["comfort"] = {"x": dashboard.change_rule(dict(rule), wrong)}
+            with self.assertRaisesRegex(ValueError, "numeric_range"):
+                layout.validate(self.cfg)
+        self.cfg["comfort"] = {"x": rule}
+
+        dashboard.change_setback(
+            self.cfg, {"start": "22:00", "end": "06:00", "delta": 1}
+        )
+        self.assertEqual(layout.validate(self.cfg)["setback"]["delta"], 1)
+        dashboard.change_setback(
+            self.cfg, {"start": "22:00", "end": "06:00", "delta": 0}
+        )
+        self.assertNotIn("setback", self.cfg)
+        with self.assertRaisesRegex(ValueError, "invalid_profile"):
+            dashboard.change_pump(self.cfg["pumps"]["p"], {"head_min": 2})  # a relay
+        pump = {"kind": "pressure", "head_min": 2.0, "entity": "number.head"}
+        dashboard.change_pump(pump, {"head_min": 2.2, "deadband": 0.4})
+        self.assertEqual((pump["head_min"], pump["deadband"]), (2.2, 0.4))
+        with self.assertRaisesRegex(ValueError, "invalid_profile"):
+            dashboard.change_pump(pump, {"entity": "number.other"})
 
     def test_pump_bridges_a_handover_but_never_starts_on_it(self):
         self.state("switch.a", "on")

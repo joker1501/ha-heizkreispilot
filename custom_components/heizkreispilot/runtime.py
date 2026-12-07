@@ -134,6 +134,38 @@ class Runtime:
     def signal(self, key):
         return f"{DOMAIN}_{self.entry.entry_id}_{key}"
 
+    def adopt(self, profile, active):
+        """Take changed values of the room rules over while everything runs.
+
+        False when the change needs a new start: rooms, pumps, the operating
+        mode, or anything that adds, removes or renames an entity."""
+        if active != self.active or not self.running or self.stopping:
+            return False
+
+        def rest(data):
+            return {k: v for k, v in data.items() if k != "comfort"}
+
+        def shape(rule):
+            return (
+                rule["name"],
+                rule["target"],
+                rule.get("reference"),
+                bool(rule.get("boost")),
+                bool(rule.get("override_minutes")),
+                rule.get("radiator"),
+            )
+
+        before, after = self.profile.get("comfort", {}), profile.get("comfort", {})
+        if (
+            rest(profile) != rest(self.profile)
+            or list(before) != list(after)
+            or any(shape(after[key]) != shape(before[key]) for key in after)
+        ):
+            return False
+        self.profile = profile
+        self.comfort.adopt(after)
+        return True
+
     def sync_issue(
         self,
         issue_id,

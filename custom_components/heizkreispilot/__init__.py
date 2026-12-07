@@ -6,15 +6,23 @@ import shutil
 from homeassistant.components import persistent_notification
 from homeassistant.const import Platform
 from homeassistant.helpers import (
+    config_validation as cv,
     device_registry as dr,
     entity_registry as er,
     issue_registry as ir,
 )
+from . import api
 from .layout import DOMAIN
 from .runtime import DATA_DIR, Runtime, room_thermostats
 
 PLATFORMS = (Platform.BINARY_SENSOR, Platform.CLIMATE, Platform.SENSOR)
 _LOGGER = logging.getLogger(__name__)
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+
+async def async_setup(hass, config):
+    await api.setup(hass)
+    return True
 
 
 async def async_migrate_entry(hass, entry):
@@ -50,6 +58,8 @@ async def async_setup_entry(hass, entry):
         persistent_notification.async_dismiss(
             hass, f"{DOMAIN}_{entry.entry_id}_{alarm.removeprefix('alarm_')}"
         )
+    hass.data[api.RUNNING] = entry
+    api.publish(hass)
     return True
 
 
@@ -116,10 +126,17 @@ def _prune_devices(hass, entry, profile):
 
 
 async def _reload(hass, entry):
+    profile = entry.options.get("profile", entry.data["profile"])
+    if entry.runtime_data.adopt(profile, bool(entry.options.get("active", False))):
+        # Only values of room rules changed: valves and pumps keep running.
+        api.publish(hass)
+        return
     await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass, entry):
+    hass.data.pop(api.RUNNING, None)
+    api.publish(hass)
     await entry.runtime_data.stop()
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
 

@@ -29,6 +29,14 @@ CLOCK = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d\Z")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 DEVICE_PROGRAM = ("ignore", "warn", "force_manual")
 MAX_SLOTS = 24
+# Length of a boost started by hand while the room names none, and the longest.
+BOOST_MINUTES = 60
+BOOST_MAX_MINUTES = 240
+# How long a setpoint chosen in the card stays in a room that follows a plan,
+# while the room names no time of its own.
+HOLD_MINUTES = 120
+# With one of these a room follows a plan; without, its target is one value.
+PLAN_FIELDS = ("people", "home_signal", "slots", "schedule", "device", "manual")
 
 
 def blank():
@@ -360,7 +368,13 @@ def validate(data):
                 )
         if "boost" in rule:
             number(rule.get("boost_temp"), 5, 35)
-            number(rule.get("boost_minutes"), 1, 240, integer=True)
+            number(rule.get("boost_minutes"), 1, BOOST_MAX_MINUTES, integer=True)
+        else:
+            # A boost started by hand needs no trigger; its values may be kept.
+            if "boost_temp" in rule:
+                number(rule["boost_temp"], 5, 35)
+            if "boost_minutes" in rule:
+                number(rule["boost_minutes"], 1, BOOST_MAX_MINUTES, integer=True)
         if "windows" in rule:
             windows = rule["windows"]
             require(isinstance(windows, list) and windows, "invalid_profile")

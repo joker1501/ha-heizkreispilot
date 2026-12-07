@@ -21,8 +21,9 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from homeassistant.util.yaml import dump
 
 from . import legacy
-from .dashboard import overview
+from .dashboard import template
 from .layout import (
+    BOOST_MINUTES,
     DAYS,
     DEVICE_PROGRAM,
     DOMAIN,
@@ -252,6 +253,31 @@ def bindings(profile):
     )
 
 
+def handover_error(hass, profile):
+    """Why active control may not run this installation: (error, detail)."""
+    missing = sorted(k for k in input_ids(profile) if hass.states.get(k) is None)
+    empty_pumps = [
+        p["name"] for p in profile["pumps"].values() if not valves_for(profile, p)
+    ]
+    hm = any(r["driver"] == "homematic" for r in profile["rooms"].values())
+    if hm and not hass.services.has_service("homematicip_local", "switch_set_on_time"):
+        missing.append("homematicip_local.switch_set_on_time")
+    for p in profile["pumps"].values():
+        state = hass.states.get(p["entity"])
+        if (
+            p["kind"] == "pressure"
+            and state
+            and state.attributes.get("unit_of_measurement") != "m"
+        ):
+            missing.append(p["entity"] + " (m)")
+    if missing or empty_pumps:
+        return "bindings_missing", ", ".join(missing + empty_pumps)
+    found = legacy.conflicts(hass, profile)
+    if found:
+        return "actuator_conflict", conflict_text(found)
+    return None, ""
+
+
 class Setup(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
     MINOR_VERSION = 2
@@ -359,32 +385,7 @@ class Options(config_entries.OptionsFlow):
         )
 
     def handover_error(self, profile):
-        """Why active control may not run this installation: (error, detail)."""
-        missing = sorted(
-            k for k in input_ids(profile) if self.hass.states.get(k) is None
-        )
-        empty_pumps = [
-            p["name"] for p in profile["pumps"].values() if not valves_for(profile, p)
-        ]
-        hm = any(r["driver"] == "homematic" for r in profile["rooms"].values())
-        if hm and not self.hass.services.has_service(
-            "homematicip_local", "switch_set_on_time"
-        ):
-            missing.append("homematicip_local.switch_set_on_time")
-        for p in profile["pumps"].values():
-            state = self.hass.states.get(p["entity"])
-            if (
-                p["kind"] == "pressure"
-                and state
-                and state.attributes.get("unit_of_measurement") != "m"
-            ):
-                missing.append(p["entity"] + " (m)")
-        if missing or empty_pumps:
-            return "bindings_missing", ", ".join(missing + empty_pumps)
-        found = legacy.conflicts(self.hass, profile)
-        if found:
-            return "actuator_conflict", conflict_text(found)
-        return None, ""
+        return handover_error(self.hass, profile)
 
     def thermostats(self):
         return room_thermostats(self.hass, self.config_entry, self.profile)
@@ -433,32 +434,13 @@ class Options(config_entries.OptionsFlow):
         )
 
     async def async_step_dashboard(self, user_input=None):
-        """Overview for a dashboard, to paste into its raw configuration."""
+        """A dashboard view with the card, to paste into a raw configuration."""
         if user_input is not None:
             # Nothing to save: the options stay as they are.
             return self.async_create_entry(
                 title="", data=dict(self.config_entry.options)
             )
-        registry = er.async_get(self.hass)
-        entry_id = self.config_entry.entry_id
-        own = {
-            "decision": ("sensor", "room_{}_status"),
-            "pump": ("sensor", "pump_{}_status"),
-            "phase": ("sensor", "comfort_{}_phase"),
-            "problem": ("binary_sensor", "hub_problem"),
-            "active": ("binary_sensor", "hub_active"),
-            "setback": ("sensor", "hub_setback"),
-        }
-
-        def find(kind, key=None):
-            if kind == "climate":
-                return self.room_target(key)
-            domain, unique = own[kind]
-            return registry.async_get_entity_id(
-                domain, DOMAIN, f"{entry_id}_{unique.format(key)}"
-            )
-
-        config = overview(self.profile, find, self.bound(), self.hass.config.language)
+        config = template(self.hass.config.language)
         text = sel.TextSelector(sel.TextSelectorConfig(multiline=True))
         return form(self, "dashboard", [("yaml", text, False)], {"yaml": dump(config)})
 
@@ -627,6 +609,15 @@ class Options(config_entries.OptionsFlow):
                             if k in user_input and user_input[k] != ""
                         }
                     )
+            if "boost" in groups:
+                # A boost can be started by hand; its values need no trigger.
+                rule.update(
+                    {
+                        k: int(user_input[k]) if k == "boost_minutes" else user_input[k]
+                        for k in groups["boost"]
+                        if user_input.get(k) not in (None, "")
+                    }
+                )
             if "override_minutes" in rule:
                 rule["override_minutes"] = int(rule["override_minutes"])
             self.store_rule(data, rule)
@@ -642,8 +633,9 @@ class Options(config_entries.OptionsFlow):
             "delay": 30,
             "scheduled": 23,
             "device_temp": 23,
-            "boost_temp": 25,
-            "boost_minutes": 30,
+            # What a boost started by hand uses while nothing is entered.
+            "boost_temp": min(35.0, item.get("home", 21) + 2),
+            "boost_minutes": BOOST_MINUTES,
             "window_temp": 12,
             "window_minutes": 1,
             "override_minutes": 0,

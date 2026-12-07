@@ -18,7 +18,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .layout import DAYS
+from .layout import BOOST_MAX_MINUTES, BOOST_MINUTES, DAYS, HOLD_MINUTES
 from .radiator import Radiator
 
 _LOGGER = logging.getLogger(__name__)
@@ -90,6 +90,11 @@ def device_program(state):
     return preset in PROGRAM_PRESETS or preset.startswith("week_program")
 
 
+def boost_temp(rule):
+    """Target of a boost; without an own value clearly above the home target."""
+    return rule.get("boost_temp", min(35.0, rule["home"] + 2))
+
+
 def iso(timestamp):
     return datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
 
@@ -105,6 +110,8 @@ class ComfortProfiles:
         self.boost_end = {}
         # Manual change at the thermostat: key -> (°C, wall-clock end).
         self.override = {}
+        # Of these the ones chosen in the card: held also without a hold time.
+        self.chosen = set()
         self.seen = {}
         self.sent = {}
         self.forced = {}
@@ -115,6 +122,7 @@ class ComfortProfiles:
         self.lock = asyncio.Lock()
         self.again = False
         self.pending = None
+        self.unsubs = []
 
     def inputs(self):
         ids = set()
@@ -145,8 +153,22 @@ class ComfortProfiles:
                 value, until = float(item["value"]), float(item["until"])
             except (KeyError, TypeError, ValueError):
                 continue
+            chosen = item.get("chosen") is True and key in self.rules
+            if chosen and not minutes:
+                minutes = HOLD_MINUTES
             if minutes and 5 <= value <= 35 and now < until <= now + 60 * minutes:
                 self.override[key] = (value, until)
+                if chosen:
+                    self.chosen.add(key)
+        boost = data.get("boost") if isinstance(data, dict) else None
+        for key, until in (boost if isinstance(boost, dict) else {}).items():
+            # A running boost outlasts a reload or restart.
+            if (
+                key in self.rules
+                and type(until) in (int, float)
+                and now < until <= now + 60 * BOOST_MAX_MINUTES
+            ):
+                self.boost_end[key] = float(until)
         absent = data.get("absent") if isinstance(data, dict) else None
         for key, value in (absent if isinstance(absent, dict) else {}).items():
             # The absence began before the restart; the delay does not start again.
@@ -169,10 +191,12 @@ class ComfortProfiles:
         }
         data = {
             "override": {
-                k: {"value": v, "until": u} for k, (v, u) in self.override.items()
+                k: {"value": v, "until": u, "chosen": k in self.chosen}
+                for k, (v, u) in self.override.items()
             },
             "radiator": self.saved_offset,
             "absent": self.since,
+            "boost": self.boost_end,
         }
 
         def write():
@@ -193,15 +217,55 @@ class ComfortProfiles:
         self.rt.unsubs.append(
             async_track_time_interval(hass, self.update, timedelta(seconds=15))
         )
+        self.listen()
+        self.request_update()
+
+    def listen(self):
+        """Follow the signals the rules name."""
+        hass = self.rt.hass
+        for unsub in self.unsubs:
+            unsub()
+        self.unsubs.clear()
         triggers = {rule["boost"] for rule in self.rules.values() if rule.get("boost")}
         if triggers:
-            self.rt.unsubs.append(
+            self.unsubs.append(
                 async_track_state_change_event(hass, list(triggers), self.on_boost)
             )
         if inputs := self.inputs():
-            self.rt.unsubs.append(
+            self.unsubs.append(
                 async_track_state_change_event(hass, list(inputs), self.request_update)
             )
+
+    def adopt(self, rules):
+        """Take changed values of the same rules without a new start.
+
+        What runs stays: a boost, a manual change, an absence, what a radiator
+        has learned."""
+        self.rules = rules
+        self.listen()
+        self.request_update()
+
+    def boost(self, key, minutes=None):
+        """Start a boost by hand; it replaces one that is running."""
+        if minutes is None:
+            minutes = self.rules[key].get("boost_minutes", BOOST_MINUTES)
+        self.boost_end[key] = time.time() + 60 * min(minutes, BOOST_MAX_MINUTES)
+        self.dirty = True
+        self.request_update()
+
+    def hold(self, key, value):
+        """Keep a setpoint chosen in the card for a while, then follow the plan."""
+        minutes = self.rules[key].get("override_minutes") or HOLD_MINUTES
+        self.override[key] = (round(value, 2), time.time() + 60 * minutes)
+        self.chosen.add(key)
+        self.dirty = True
+        self.request_update()
+
+    def resume(self, key):
+        """Back to the plan: end a boost and a setpoint changed by hand."""
+        if self.boost_end.pop(key, None) or self.override.pop(key, None):
+            self.dirty = True
+        self.chosen.discard(key)
         self.request_update()
 
     @callback
@@ -227,6 +291,7 @@ class ComfortProfiles:
         for key, rule in self.rules.items():
             if rule.get("boost") == new.entity_id:
                 self.boost_end[key] = time.time() + 60 * rule["boost_minutes"]
+                self.dirty = True
         self.request_update()
 
     def read(self, entity_id):
@@ -276,8 +341,8 @@ class ComfortProfiles:
                 ).isoformat(),
                 "boost_remaining_minutes": math.ceil(remaining / 60),
             }
-        else:
-            self.boost_end.pop(key, None)
+        elif self.boost_end.pop(key, None):
+            self.dirty = True
 
         windows = [self.signal_state(w) for w in rule.get("windows", [])]
         if "on" in windows:
@@ -287,7 +352,7 @@ class ComfortProfiles:
         else:
             self.open_since.pop(key, None)
         if remaining > 0:
-            return "boost", rule["boost_temp"], boost_report
+            return "boost", boost_temp(rule), boost_report
         if self.signal_state(rule.get("manual")) == "on":
             try:
                 target = float(self.signal_state(rule["manual_value"]))
@@ -304,11 +369,12 @@ class ComfortProfiles:
             value, until = held
             if (
                 until <= time.time()
-                or not rule.get("override_minutes")
+                or not (rule.get("override_minutes") or key in self.chosen)
                 or (target is not None and abs(target - value) < 0.05)
             ):
                 # Expired, disabled, or turned back to what the profile wants anyway.
                 del self.override[key]
+                self.chosen.discard(key)
                 self.dirty = True
             else:
                 return (
@@ -379,6 +445,7 @@ class ComfortProfiles:
         )
         if 5 <= target <= 35:
             self.override[key] = (round(target, 2), time.time() + 60 * minutes)
+            self.chosen.discard(key)
             self.dirty = True
             _LOGGER.debug("%s changed at the thermostat to %s", rule["target"], target)
 
@@ -430,8 +497,13 @@ class ComfortProfiles:
         if self.pending is not None:
             self.pending()
             self.pending = None
+        for unsub in self.unsubs:
+            unsub()
+        self.unsubs.clear()
         async with self.lock:
-            pass
+            if self.dirty:
+                # A boost started a moment ago must outlast the reload.
+                await self.save()
 
     async def update(self, _now=None):
         if self.rt.stopping:

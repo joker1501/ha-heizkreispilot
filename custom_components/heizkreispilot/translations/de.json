@@ -26,7 +26,7 @@
           "rooms": "Räume",
           "heating": "Heizung: Nachtabsenkung, Pumpe & Heizkreise",
           "operation": "Betriebsart: Beobachten oder aktiv regeln",
-          "dashboard": "Übersicht fürs Dashboard (Vorlage)"
+          "dashboard": "Dashboard mit allen Einstellungen (Vorlage)"
         }
       },
       "operation": {
@@ -201,9 +201,9 @@
             }
           },
           "boost": {
-            "name": "Zeitboost",
+            "name": "Boost",
             "data": {
-              "boost": "Boost-Auslöser (Aus → Ein)",
+              "boost": "Boost-Auslöser (Aus → Ein, optional)",
               "boost_temp": "Boost-Temperatur (°C)",
               "boost_minutes": "Boost-Dauer (Minuten)"
             }
@@ -378,8 +378,8 @@
         }
       },
       "dashboard": {
-        "title": "Übersicht fürs Dashboard",
-        "description": "Diese Vorlage zeigt alle Räume mit Ist- und Solltemperatur, die Regelung, Pumpe und Störungen. Sie passt zu deiner Anlage und verwendet nur Standard-Karten.\n\n1. Den ganzen Text im Feld markieren und kopieren.\n2. Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von Grund auf.\n3. Das neue Dashboard öffnen, Stift oben rechts → ⋮ → Raw-Konfigurationseditor, alles ersetzen und speichern.\n\nNach neuen Räumen oder Pumpen die Vorlage hier neu holen.",
+        "title": "Dashboard mit allen Einstellungen",
+        "description": "Die Karte **HeizkreisPilot** zeigt jeden Raum als Kachel: Temperatur, Boost, Fenster und die nächste Schaltzeit. Ein Tipp auf **Einstellen** öffnet alles zum Raum – Temperaturen, Boost, Wochenplan und Fenster. Unter **Anlage** stehen Nachtabsenkung, Pumpe und Betriebsart. Neue Räume erscheinen von selbst.\n\n**Eigenes Dashboard anlegen**\n1. Den ganzen Text im Feld markieren und kopieren.\n2. Einstellungen → Dashboards → Dashboard hinzufügen → Neues Dashboard von Grund auf.\n3. Das neue Dashboard öffnen, Stift oben rechts → ⋮ → Raw-Konfigurationseditor, alles ersetzen und speichern.\n\n**Oder in ein vorhandenes Dashboard:** Karte hinzufügen und nach „HeizkreisPilot“ suchen.\n\nErscheint statt der Karte eine Fehlermeldung, lade die Seite einmal neu oder schließe die Handy-App ganz und öffne sie wieder.",
         "data": {
           "yaml": "Vorlage"
         },
@@ -488,7 +488,7 @@
           "source_paused": "Externe Regel pausiert",
           "source_unavailable": "Externe Quelle nicht verfügbar",
           "error": "Fehler",
-          "override": "Am Thermostat geändert"
+          "override": "Von Hand geändert"
         }
       },
       "boost_end": {
@@ -577,6 +577,57 @@
     "alarm_pump_write": {
       "title": "Pumpe übernimmt den Sollwert nicht",
       "description": "{message}\n\nDer Hinweis verschwindet von selbst, sobald die Pumpe einen Sollwert bestätigt."
+    }
+  },
+  "services": {
+    "boost": {
+      "name": "Boost starten",
+      "description": "Heizt die Räume für eine Zeit auf ihre Boost-Temperatur. Ein laufender Boost wird ersetzt.",
+      "fields": {
+        "entity_id": {
+          "name": "Thermostate",
+          "description": "Thermostate der Räume oder Heizkörper, die HeizkreisPilot führt."
+        },
+        "minutes": {
+          "name": "Dauer",
+          "description": "Leer = die beim Raum eingestellte Dauer (sonst 60 Minuten)."
+        }
+      }
+    },
+    "resume": {
+      "name": "Zurück zum Plan",
+      "description": "Beendet den Boost und eine Änderung von Hand. Die Räume folgen wieder Anwesenheit und Zeiten.",
+      "fields": {
+        "entity_id": {
+          "name": "Thermostate",
+          "description": "Leer = alle Räume und Heizkörper."
+        }
+      }
+    },
+    "set_temperature": {
+      "name": "Temperatur einstellen",
+      "description": "Stellt die Temperatur eines Raums wie die Karte. Ein Raum mit einer festen Temperatur behält den Wert. Ein Raum mit Zeiten oder Anwesenheit hält ihn eine Weile und folgt dann wieder dem Plan.",
+      "fields": {
+        "entity_id": {
+          "name": "Thermostat",
+          "description": "Thermostat des Raums oder Heizkörpers."
+        },
+        "temperature": {
+          "name": "Temperatur",
+          "description": "Neue Solltemperatur."
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "HeizkreisPilot ist gerade nicht geladen."
+    },
+    "no_rules": {
+      "message": "Für {entity} gibt es keine eigenen Regeln. Öffne den Raum in der Karte und speichere seine Temperatur."
+    },
+    "temperature_range": {
+      "message": "Die Temperatur muss zwischen 5 und 35 °C liegen."
     }
   }
 }
