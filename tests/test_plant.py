@@ -408,13 +408,25 @@ class SystemTests(unittest.TestCase):
         )
         layout.validate(self.cfg)
         # Bindings and unknown fields are not the card's to change.
-        for patch_ in (
-            {"target": "climate.b"},
-            {"boost": "switch.x"},
-            {"radiator": {}},
-        ):
+        for patch_ in ({"target": "climate.b"}, {"radiator": {}}):
             with self.assertRaisesRegex(ValueError, "invalid_profile"):
                 dashboard.change_rule(dict(rule), patch_)
+        # A boost trigger brings the values it needs and leaves them behind.
+        plain = {"name": "b", "target": "climate.b", "home": 34}
+        self.cfg["comfort"] = {"x": plain}
+        dashboard.change_rule(plain, {"boost": "input_boolean.party"})
+        layout.validate(self.cfg)
+        self.assertEqual((plain["boost_temp"], plain["boost_minutes"]), (35, 60))
+        dashboard.change_rule(rule, {"boost": "switch.fan"})
+        self.assertEqual((rule["boost_temp"], rule["boost_minutes"]), (25, 45))
+        dashboard.change_rule(rule, {"boost": None})
+        self.assertNotIn("boost", rule)
+        self.assertEqual(rule["boost_minutes"], 45)
+        self.cfg["comfort"] = {
+            "x": dashboard.change_rule(dict(rule), {"boost": "sensor.x"})
+        }
+        with self.assertRaisesRegex(ValueError, "invalid_entity"):
+            layout.validate(self.cfg)
         with self.assertRaisesRegex(ValueError, "conflicting_profile"):
             dashboard.change_rule({**rule, "reference": "climate.b"}, {"home": 20})
         for wrong in ({"home": None}, {"home": 40}, {"boost_minutes": 500}):

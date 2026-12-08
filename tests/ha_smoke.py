@@ -617,6 +617,26 @@ async def run(folder):
         await hass.services.async_call(DOMAIN, "resume", radiator_only, blocking=True)
         assert entry.runtime_data.reports[radiator_report]["phase"] != "boost"
         assert (await card_save(setback=night)) == ("ok", None)
+        # A boost trigger chosen in the card starts the boost of that room.
+        hass.states.async_set("input_boolean.party", "off")
+        party = {"rule_" + radiator_key: {"boost": "input_boolean.party"}}
+        assert (await card_save(rooms=party)) == ("ok", None)
+        chosen = entry.options["profile"]["comfort"][radiator_key]
+        assert chosen["boost"] == "input_boolean.party", chosen
+        assert (chosen["boost_temp"], chosen["boost_minutes"]) == (22.5, 60), chosen
+        assert registry.async_get_entity_id(
+            "sensor", DOMAIN, f"{entry.entry_id}_comfort_{radiator_key}_boost_end"
+        )
+        hass.states.async_set("input_boolean.party", "on")
+        await hass.async_block_till_done()
+        await entry.runtime_data.comfort.update(None)
+        report = entry.runtime_data.reports[radiator_report]
+        assert (report["phase"], report["boost_remaining_minutes"]) == ("boost", 60)
+        party = {"rule_" + radiator_key: {"boost": None}}
+        assert (await card_save(rooms=party)) == ("ok", None)
+        assert "boost" not in entry.options["profile"]["comfort"][radiator_key]
+        await hass.services.async_call(DOMAIN, "resume", radiator_only, blocking=True)
+        assert entry.runtime_data.reports[radiator_report]["phase"] != "boost"
         try:
             await hass.services.async_call(
                 DOMAIN, "boost", {"entity_id": ["climate.unknown"]}, blocking=True

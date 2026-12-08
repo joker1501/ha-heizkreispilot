@@ -1,6 +1,6 @@
 """The installation as the dashboard card shows and changes it. No HA imports."""
 
-from .layout import DAYS, require, valves_for
+from .layout import BOOST_MINUTES, DAYS, require, valves_for
 
 # What the card may change. Which sensor, valve or thermostat belongs to a room
 # stays in the dialogs: those are checked against the running installation.
@@ -13,6 +13,7 @@ RULE_FIELDS = (
     "windows",
     "window_temp",
     "window_minutes",
+    "boost",
     "boost_temp",
     "boost_minutes",
     "override_minutes",
@@ -149,6 +150,10 @@ def change_rule(rule, patch):
     if not rule.get("windows"):
         rule.pop("window_temp", None)
         rule.pop("window_minutes", None)
+    if rule.get("boost") and isinstance(rule.get("home"), (int, float)):
+        # A trigger needs both values; without them it starts the usual boost.
+        rule.setdefault("boost_temp", min(35.0, rule["home"] + 2))
+        rule.setdefault("boost_minutes", BOOST_MINUTES)
     return rule
 
 

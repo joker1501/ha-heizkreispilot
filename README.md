@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.9.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.9.1.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -134,7 +134,7 @@ Oben stehen Betriebsart, Störung, Pumpe, Außen- und Vorlauftemperatur. Unter *
 | Abschnitt | Was du einstellst |
 |---|---|
 | Temperatur | Raum heizen ein/aus, Zuhause-Temperatur, wer hier wohnt, Temperatur wenn niemand da ist, Wartezeit bis zum Absenken, wie lange eine Änderung am Thermostat gilt. |
-| Boost | Sofort starten für 30 Minuten, 1 oder 2 Stunden. Boost-Temperatur und Dauer des Boost-Knopfs. |
+| Boost | Sofort starten für 30 Minuten, 1 oder 2 Stunden. Boost-Temperatur und Dauer des Boost-Knopfs. Optional ein Auslöser: ein Schalter oder Taster, der den Boost startet, wenn er von Aus auf Ein geht. |
 | Zeiten | Wochenplan als Balken und Liste. Zeit hinzufügen, ändern, löschen; Tage wählen. |
 | Fenster | Fensterkontakte wählen, Temperatur beim Lüften, Wartezeit nach dem Öffnen. |
 

@@ -4,13 +4,14 @@
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const RULE_FIELDS = [
   "home", "people", "away", "delay", "slots", "windows", "window_temp",
-  "window_minutes", "boost_temp", "boost_minutes", "override_minutes",
+  "window_minutes", "boost", "boost_temp", "boost_minutes", "override_minutes",
 ];
 const PUMP_FIELDS = [
   "head_min", "head_per_valve", "head_max", "night_head_max", "night_start",
   "night_end", "deadband",
 ];
 const CONTACTS = ["window", "door", "opening", "garage_door"];
+const SIGNALS = ["input_boolean", "binary_sensor", "switch", "light"];
 const SETTINGS_PATH = "/config/integrations/integration/heizkreispilot";
 
 const TEXT = {
@@ -46,6 +47,9 @@ const TEXT = {
     never: "aus", boostHint: "heizt kurz stärker",
     boostRunning: "Boost läuft noch {n} min", stop: "Beenden",
     boostTemp: "Boost-Temperatur", boostDefault: "Dauer beim Boost-Knopf",
+    trigger: "Auslöser", chooseTrigger: "Auslöser wählen",
+    noTrigger: "Kein Auslöser gewählt. Der Boost startet über den Knopf.",
+    triggerHint: "Ein Schalter oder Taster: Geht er von Aus auf Ein, startet der Boost.",
     minutes: "30 min", hour: "1 Std", hours: "2 Std",
     times: "Zeiten", week: "Wochenplan", addTime: "Zeit hinzufügen",
     otherwise: "Sonst gilt {t}.", from: "Von", to: "Bis", done: "Fertig",
@@ -115,6 +119,9 @@ const TEXT = {
     never: "off", boostHint: "heats more for a while",
     boostRunning: "Boost runs {n} more min", stop: "Stop",
     boostTemp: "Boost temperature", boostDefault: "Length for the boost button",
+    trigger: "Trigger", chooseTrigger: "Choose trigger",
+    noTrigger: "No trigger chosen. The boost starts with the button.",
+    triggerHint: "A switch or button: when it goes from off to on, the boost starts.",
     minutes: "30 min", hour: "1 h", hours: "2 h",
     times: "Times", week: "Weekly plan", addTime: "Add a time",
     otherwise: "Otherwise {t}.", from: "From", to: "To", done: "Done",
@@ -261,6 +268,7 @@ const STYLE = `
   .slot { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--hp-soft);
     width: 100%; text-align: left; min-height: 46px; }
   .slot .d { width: 74px; color: var(--hp-sub); flex: none; } .slot .t { flex: 1; } .slot b { font-weight: 500; }
+  .slot small { display: block; color: var(--hp-sub); font-size: 12px; overflow-wrap: anywhere; }
   .slot ha-icon { color: var(--hp-accent); --mdc-icon-size: 18px; }
   .edit { border-top: 1px solid var(--hp-soft); background: color-mix(in srgb, var(--hp-accent) 6%, transparent); }
   .edit .line { border-top: 0; }
@@ -927,6 +935,7 @@ class Dialog {
       return `<div class="group"><div class="hint" style="padding-top:11px">${esc(t.external.replace("{e}", this.label(settings.reference)))}</div></div>${link}`;
     }
     if (this.view === "contacts") return this.contacts();
+    if (this.view === "triggers") return this.triggers();
     const info = roomState(this.hass, this.texts, room, this.card._optimistic[room.id]);
 
     const persons = Object.keys(this.hass.states).filter((id) => id.startsWith("person.")).sort();
@@ -970,6 +979,12 @@ class Dialog {
       boost += this.line(t.boostDefault, this.step("rule", "boost_minutes", d.boost_minutes ?? 60, {
         step: 15, min: 15, max: 240, show: (v) => `${v} min`,
       }));
+      boost += d.boost
+        ? `<div class="line"><div class="l">${esc(t.trigger)}</div></div><div class="pick">
+          <button class="chip sel" data-act="trigger" data-id="">${esc(this.label(d.boost))} ✕</button></div>
+          <div class="hint">${esc(t.triggerHint)}</div>`
+        : `<div class="hint" style="padding-top:11px">${esc(t.noTrigger)}</div>`;
+      boost += `<button class="add" data-act="triggers">＋ ${esc(t.chooseTrigger)}</button>`;
     }
 
     let times = this.head("clock-outline", "night", t.times, t.week);
@@ -1062,6 +1077,24 @@ class Dialog {
       <div class="list">${shown.map((e) => `<button class="slot" data-act="contact" data-id="${esc(e.id)}">
         <span class="check ${chosen.includes(e.id) ? "on" : ""}">${chosen.includes(e.id) ? icon("check") : ""}</span>
         <span class="t">${esc(e.name)}</span></button>`).join("")}</div>
+      <div class="line"><div class="l"></div><button class="btn flat" data-act="view" data-view="main">${esc(t.done)}</button></div></div>`;
+  }
+
+  triggers() {
+    const t = this.texts.t;
+    const chosen = this.draft.boost;
+    // What the installation switches itself can start nothing.
+    const own = new Set([...this.data.rooms.map((room) => room.valve), ...this.data.pumps.map((pump) => pump.entity)]);
+    const all = Object.keys(this.hass.states).filter((id) =>
+      id === chosen || (SIGNALS.includes(id.split(".")[0]) && !own.has(id)));
+    const shown = all.map((id) => ({ id, name: this.label(id) }))
+      .sort((a, b) => (b.id === chosen) - (a.id === chosen) || a.name.localeCompare(b.name));
+    return `<div class="group">${this.head("fire", "heat", t.chooseTrigger)}
+      <div class="hint">${esc(t.triggerHint)}</div>
+      <div class="line"><input type="search" data-act="filter" placeholder="${esc(t.search)}" value="${esc(this.filter)}"></div>
+      <div class="list">${shown.map((e) => `<button class="slot" data-act="trigger" data-id="${esc(e.id)}">
+        <span class="check ${e.id === chosen ? "on" : ""}">${e.id === chosen ? icon("check") : ""}</span>
+        <span class="t">${esc(e.name)}<small>${esc(e.id)}</small></span></button>`).join("")}</div>
       <div class="line"><div class="l"></div><button class="btn flat" data-act="view" data-view="main">${esc(t.done)}</button></div></div>`;
   }
 
@@ -1200,6 +1233,11 @@ class Dialog {
       if (d.windows.length && d.window_temp === null) { d.window_temp = 12; d.window_minutes = 1; }
       if (!d.windows.length) d.windows = null;
     } else if (act === "contacts") { this.view = "contacts"; this.filter = "";
+    } else if (act === "trigger") {
+      // One trigger per room; a tap on the chosen one takes it away.
+      d.boost = data.id && data.id !== d.boost ? data.id : null;
+      this.view = "main";
+    } else if (act === "triggers") { this.view = "triggers"; this.filter = "";
     } else if (act === "view") { this.view = data.view;
     } else if (act === "edit") { this.finishSlot(); this.edit = Number(data.index);
     } else if (act === "slot-add") {
@@ -1264,7 +1302,7 @@ class Dialog {
     const target = event.target;
     if (target.dataset.act !== "filter") return;
     this.filter = target.value;
-    const chosen = this.draft.windows || [];
+    const chosen = this.view === "triggers" ? [this.draft.boost] : this.draft.windows || [];
     const filter = this.filter.toLowerCase();
     for (const row of this.root.querySelectorAll(".list .slot")) {
       const text = `${row.textContent} ${row.dataset.id}`.toLowerCase();
