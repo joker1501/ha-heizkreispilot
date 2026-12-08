@@ -121,6 +121,11 @@ def save(hass, connection, msg):
                 else:
                     rule = rules[room["rule"]]
                 change_rule(rule, patch)
+                for field in ("device", "boost"):
+                    # What is chosen in the card has to exist.
+                    chosen = patch.get(field)
+                    if chosen and hass.states.get(chosen) is None:
+                        raise ValueError("unknown_entity")
         for key, patch in msg.get("pumps", {}).items():
             if key not in data["pumps"]:
                 raise ValueError("invalid_profile")

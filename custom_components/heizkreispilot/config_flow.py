@@ -29,6 +29,7 @@ from .layout import (
     DOMAIN,
     EXTRA_FIELDS,
     MAX_SLOTS,
+    DEVICE_DOMAINS,
     SIGNAL_DOMAINS,
     blank,
     input_ids,
@@ -699,7 +700,7 @@ class Options(config_entries.OptionsFlow):
                 "device",
                 "device",
                 [
-                    ("device", signal, False),
+                    ("device", entity(*DEVICE_DOMAINS), False),
                     ("device_temp", number(5, 35, 0.1), False),
                     ("device_start", str, False),
                     ("device_end", str, False),

@@ -6,6 +6,8 @@ import re
 DOMAIN = "heizkreispilot"
 ID = re.compile(r"[a-z0-9_]{1,80}\Z")
 SIGNAL_DOMAINS = ("binary_sensor", "input_boolean", "switch", "light")
+# A device that brings comfort while it is on may also be a player.
+DEVICE_DOMAINS = (*SIGNAL_DOMAINS, "media_player")
 EXTRA_FIELDS = {
     "home_signal",
     "guest",
@@ -335,9 +337,11 @@ def validate(data):
         if people or rule.get("home_signal"):
             number(rule.get("away"), 5, 35)
             number(rule.get("delay", 30), 0, 1440)
-        for key in ("home_signal", "guest", "manual", "device", "boost"):
+        for key in ("home_signal", "guest", "manual", "boost"):
             if key in rule:
                 entity(rule[key], *SIGNAL_DOMAINS)
+        if "device" in rule:
+            entity(rule["device"], *DEVICE_DOMAINS)
         if "manual" in rule:
             entity(rule.get("manual_value"), "input_number", "number")
         if "schedule" in rule:

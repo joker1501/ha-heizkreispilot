@@ -13,6 +13,10 @@ RULE_FIELDS = (
     "windows",
     "window_temp",
     "window_minutes",
+    "device",
+    "device_temp",
+    "device_start",
+    "device_end",
     "boost",
     "boost_temp",
     "boost_minutes",
@@ -150,6 +154,10 @@ def change_rule(rule, patch):
     if not rule.get("windows"):
         rule.pop("window_temp", None)
         rule.pop("window_minutes", None)
+    if not rule.get("device"):
+        rule.pop("device_temp", None)
+        rule.pop("device_start", None)
+        rule.pop("device_end", None)
     if rule.get("boost") and isinstance(rule.get("home"), (int, float)):
         # A trigger needs both values; without them it starts the usual boost.
         rule.setdefault("boost_temp", min(35.0, rule["home"] + 2))

@@ -409,6 +409,59 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(manager.native_target("r", rule)[:2], ("fixed", 21))
             self.assertEqual((manager.override, manager.chosen), ({}, set()))
 
+    async def test_device_comfort_follows_the_device_and_its_time_window(self):
+        manager = self.rt.comfort
+        # A profile as it was stored before the card could edit it.
+        rule = {
+            "name": "Wohnzimmer",
+            "target": "climate.trv",
+            "home": 22,
+            "device": "input_boolean.szenebeamer",
+            "device_temp": 24,
+            "device_start": "20:00",
+            "device_end": "22:00",
+        }
+        manager.rules = {"room": rule}
+        path = manager.__class__.__module__
+        evening = datetime(2026, 12, 6, 21, tzinfo=timezone.utc)
+
+        def target(at, **fields):
+            with patch(path + ".datetime") as dt:
+                dt.now.return_value = at
+                return manager.native_target("room", {**rule, **fields})[:2]
+
+        self.state("input_boolean.szenebeamer", "on")
+        self.assertEqual(target(evening), ("device", 24))
+        self.assertEqual(target(evening + timedelta(hours=1)), ("fixed", 22))
+        self.state("input_boolean.szenebeamer", "off")
+        self.assertEqual(target(evening), ("fixed", 22))
+        # A window past midnight, and none at all.
+        self.state("input_boolean.szenebeamer", "on")
+        late = {"device_start": "23:00", "device_end": "02:00"}
+        self.assertEqual(target(evening, **late), ("fixed", 22))
+        self.assertEqual(target(evening + timedelta(hours=4), **late), ("device", 24))
+        always = {"device_start": None, "device_end": None}
+        self.assertEqual(target(evening + timedelta(hours=9), **always), ("device", 24))
+        # A player is on unless it is off; a switch has to be on.
+        player = {"device": "media_player.tv", **always}
+        for state, phase in (
+            ("playing", "device"),
+            ("idle", "device"),
+            ("paused", "device"),
+            ("off", "fixed"),
+            ("standby", "fixed"),
+            ("unavailable", "fixed"),
+        ):
+            self.state("media_player.tv", state)
+            self.assertEqual(target(evening, **player)[0], phase, state)
+        self.state("input_boolean.szenebeamer", "unavailable")
+        self.assertEqual(target(evening), ("fixed", 22))
+        # Nobody home: the device changes nothing.
+        self.state("input_boolean.szenebeamer", "on")
+        self.state("person.a", "not_home")
+        away = {"people": ["person.a"], "away": 18, "delay": 0}
+        self.assertEqual(target(evening, **away), ("away", 18))
+
     async def test_changed_rule_values_need_no_new_start(self):
         rt = self.rt
         rule = {"name": "Bath", "target": "climate.trv", "home": 21}
@@ -430,6 +483,9 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             (rt.comfort.boost_end["r"], rt.comfort.since["r"]), (10**10, 5)
         )
+        with_device = changed(device="media_player.tv", device_temp=24)
+        self.assertTrue(rt.adopt(with_device, True))
+        self.assertTrue(rt.adopt(new, True))
         # Whatever adds, removes or renames an entity, or changes what is
         # switched, starts anew.
         for other in (

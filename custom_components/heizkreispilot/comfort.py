@@ -65,6 +65,13 @@ def in_window(clock, start, end):
     return start <= clock < end if start < end else clock >= start or clock < end
 
 
+def device_on(entity_id, state):
+    """Whether the device of a rule runs. A player is on unless it is off."""
+    if entity_id and entity_id.startswith("media_player."):
+        return state not in (None, "off", "standby", "unavailable", "unknown")
+    return state == "on"
+
+
 def active_slot(slots, now):
     """First matching time window. Days refer to the start, also past midnight."""
     clock = now.strftime("%H:%M")
@@ -399,7 +406,8 @@ class ComfortProfiles:
             # Not lowered yet: the room keeps following its plan for being home.
             return phase, self.planned(rule, "home")[1], {}
         now = datetime.now(ZoneInfo(self.rt.hass.config.time_zone))
-        if self.signal_state(rule.get("device")) == "on":
+        device = rule.get("device")
+        if device_on(device, self.signal_state(device)):
             start = rule.get("device_start")
             if not start or in_window(now.strftime("%H:%M"), start, rule["device_end"]):
                 return "device", rule["device_temp"], {}

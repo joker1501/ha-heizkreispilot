@@ -427,6 +427,37 @@ class SystemTests(unittest.TestCase):
         }
         with self.assertRaisesRegex(ValueError, "invalid_entity"):
             layout.validate(self.cfg)
+        # The device that brings comfort: its temperature and, if wanted, a time.
+        cinema = {"device": "media_player.beamer", "device_temp": 24.5}
+        dashboard.change_rule(rule, cinema)
+        self.cfg["comfort"] = {"x": rule}
+        layout.validate(self.cfg)
+        dashboard.change_rule(rule, {"device_start": "22:00", "device_end": "01:00"})
+        layout.validate(self.cfg)
+        self.assertEqual(rule["device_end"], "01:00")
+        for wrong, code in (
+            ({"device_temp": 40}, "numeric_range"),
+            ({"device_temp": None}, "numeric_range"),
+            ({"device_end": None}, "invalid_time"),
+            ({"device_start": None}, "invalid_time"),
+            ({"device_start": "22:00", "device_end": "22:00"}, "invalid_time"),
+            ({"device_start": "8:00"}, "invalid_time"),
+            ({"device": "climate.beamer"}, "invalid_entity"),
+            ({"device": "sensor.power"}, "invalid_entity"),
+        ):
+            self.cfg["comfort"] = {"x": dashboard.change_rule(dict(rule), wrong)}
+            with self.assertRaisesRegex(ValueError, code):
+                layout.validate(self.cfg)
+        # Without a time the device counts all day; without a device all goes.
+        timeless = dashboard.change_rule(
+            dict(rule), {"device_start": None, "device_end": None}
+        )
+        self.assertEqual(timeless["device_temp"], 24.5)
+        self.assertNotIn("device_start", timeless)
+        dashboard.change_rule(rule, {"device": None})
+        self.assertFalse([field for field in rule if field.startswith("device")])
+        self.cfg["comfort"] = {"x": rule}
+        layout.validate(self.cfg)
         with self.assertRaisesRegex(ValueError, "conflicting_profile"):
             dashboard.change_rule({**rule, "reference": "climate.b"}, {"home": 20})
         for wrong in ({"home": None}, {"home": 40}, {"boost_minutes": 500}):

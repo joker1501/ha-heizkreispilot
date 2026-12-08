@@ -4,7 +4,8 @@
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const RULE_FIELDS = [
   "home", "people", "away", "delay", "slots", "windows", "window_temp",
-  "window_minutes", "boost", "boost_temp", "boost_minutes", "override_minutes",
+  "window_minutes", "device", "device_temp", "device_start", "device_end",
+  "boost", "boost_temp", "boost_minutes", "override_minutes",
 ];
 const PUMP_FIELDS = [
   "head_min", "head_per_valve", "head_max", "night_head_max", "night_start",
@@ -12,6 +13,7 @@ const PUMP_FIELDS = [
 ];
 const CONTACTS = ["window", "door", "opening", "garage_door"];
 const SIGNALS = ["input_boolean", "binary_sensor", "switch", "light"];
+const DEVICES = [...SIGNALS, "media_player"];
 const SETTINGS_PATH = "/config/integrations/integration/heizkreispilot";
 
 const TEXT = {
@@ -44,6 +46,12 @@ const TEXT = {
     handHoldOff: "aus = wird gleich zurückgestellt",
     tilePlan: "＋ und − an der Kachel gelten {n}, danach wieder der Plan.",
     tileFixed: "＋ und − an der Kachel ändern diese Temperatur dauerhaft.",
+    device: "Gerätekomfort", chooseDevice: "Gerät wählen", noDevice: "Kein Gerät gewählt.",
+    deviceHint: "Gilt, solange das Gerät an ist (Vorrang vor Zeitplan und Zeiten, nicht vor Abwesenheit, Fenster, Boost, Handbetrieb).",
+    devicePick: "Ein Schalter, Licht oder Abspielgerät. Solange es an ist, gilt die Temperatur des Geräts.",
+    deviceTemp: "Temperatur bei Gerät an", deviceWindow: "Nur in diesem Zeitraum",
+    deviceWindowHint: "geht auch über Mitternacht",
+    deviceActive: "Gerätekomfort: {e}", deviceUntil: "Gerätekomfort: {e} bis {t}",
     never: "aus", boostHint: "heizt kurz stärker",
     boostRunning: "Boost läuft noch {n} min", stop: "Beenden",
     boostTemp: "Boost-Temperatur", boostDefault: "Dauer beim Boost-Knopf",
@@ -84,6 +92,8 @@ const TEXT = {
       bindings_missing: "Nicht alle Geräte sind erreichbar: {d}",
       actuator_conflict: "Ein anderer Regler schaltet dieselben Ventile: {d}",
       unauthorized: "Nur Verwalter dürfen Einstellungen ändern.",
+      unknown_entity: "Das gewählte Gerät gibt es in Home Assistant nicht.",
+      invalid_entity: "Dieses Gerät passt hier nicht.",
       fallback: "Das konnte nicht gespeichert werden.",
     },
   },
@@ -116,6 +126,12 @@ const TEXT = {
     handHoldOff: "off = it is set back at once",
     tilePlan: "＋ and − on the tile last {n}, then the plan applies again.",
     tileFixed: "＋ and − on the tile change this temperature for good.",
+    device: "Device comfort", chooseDevice: "Choose device", noDevice: "No device chosen.",
+    deviceHint: "Applies while the device is on (ahead of schedule and times, not ahead of absence, windows, boost, manual mode).",
+    devicePick: "A switch, light or media player. While it is on, the temperature of the device applies.",
+    deviceTemp: "Temperature while the device is on", deviceWindow: "Only during this time",
+    deviceWindowHint: "may run past midnight",
+    deviceActive: "Device comfort: {e}", deviceUntil: "Device comfort: {e} until {t}",
     never: "off", boostHint: "heats more for a while",
     boostRunning: "Boost runs {n} more min", stop: "Stop",
     boostTemp: "Boost temperature", boostDefault: "Length for the boost button",
@@ -156,6 +172,8 @@ const TEXT = {
       bindings_missing: "Not every device can be reached: {d}",
       actuator_conflict: "Another controller switches the same valves: {d}",
       unauthorized: "Only administrators may change settings.",
+      unknown_entity: "The chosen device does not exist in Home Assistant.",
+      invalid_entity: "This device does not fit here.",
       fallback: "This could not be saved.",
     },
   },
@@ -203,7 +221,9 @@ const STYLE = `
   .ico.ok { background: color-mix(in srgb, var(--hp-ok) 15%, transparent); color: var(--hp-ok); }
   .grow { flex: 1; min-width: 0; }
   .name { font-weight: 500; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .state { color: var(--hp-sub); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Up to two lines: a reason with a name and a time has to stay readable on a phone. */
+  .state { color: var(--hp-sub); font-size: 13px; overflow: hidden; display: -webkit-box;
+    -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow-wrap: anywhere; }
   .state.heat { color: var(--hp-heat); } .state.cool { color: var(--hp-cool); }
   .big { font-size: 20px; white-space: nowrap; } .big small { font-size: 12px; color: var(--hp-sub); }
   .ctl { display: grid; grid-template-columns: 46px 1fr 46px; gap: 7px; margin-top: 10px; }
@@ -295,6 +315,18 @@ const clone = (value) => JSON.parse(JSON.stringify(value ?? null));
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const minutes = (clock) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
 const icon = (name) => `<ha-icon icon="mdi:${name}"></ha-icon>`;
+const clockOf = (minute) =>
+  `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+const inWindow = (minute, start, end) =>
+  (start < end ? minute >= start && minute < end : minute >= start || minute < end);
+
+/* Whether the device of a rule runs, as the integration sees it: a player is
+   on unless it is off. */
+function deviceOn(id, state) {
+  if (!id || !state) return false;
+  if (id.startsWith("media_player.")) return !["off", "standby", "unavailable", "unknown"].includes(state.state);
+  return state.state === "on";
+}
 
 /* The slot that sets the target at a minute of a weekday; the first one wins. */
 function slotAt(slots, day, minute) {
@@ -374,17 +406,21 @@ class Texts {
       timeZone: this.zone, hour: "2-digit", minute: "2-digit",
     }).format(new Date(iso));
   }
-  /* The next time the weekly plan changes the target: "22:00 → 21,0". */
-  nextChange(settings) {
-    const slots = settings.slots;
-    if (!slots || !slots.length) return null;
+  /* The next time the plan of the room changes the target: "22:00 → 21,0".
+     A device that is on (running) is taken to stay on. */
+  nextChange(settings, running = false) {
+    const slots = settings.slots || [];
+    const during = running && settings.device_start
+      ? [minutes(settings.device_start), minutes(settings.device_end)] : null;
+    if (!slots.length && !during) return null;
     const plan = (day, minute) => {
+      if (running && (!during || inWindow(minute, during[0], during[1]))) return settings.device_temp;
       const hit = slotAt(slots, day, minute);
       return hit ? hit.temperature : settings.home;
     };
     const now = this.now();
     const current = plan(now.day, now.minute);
-    const marks = new Set();
+    const marks = new Set(during || []);
     for (const item of slots) {
       marks.add(minutes(item.start));
       marks.add(minutes(item.end));
@@ -396,8 +432,7 @@ class Texts {
         const day = (now.day + offset) % 7;
         const value = plan(day, edge);
         if (value !== current) {
-          const clock = `${String(Math.floor(edge / 60)).padStart(2, "0")}:${String(edge % 60).padStart(2, "0")}`;
-          return `${offset ? `${this.t.days[day]} ` : ""}${clock} → ${this.one.format(value)}`;
+          return `${offset ? `${this.t.days[day]} ` : ""}${clockOf(edge)} → ${this.one.format(value)}`;
         }
       }
     }
@@ -461,6 +496,8 @@ function roomState(hass, texts, room, optimistic) {
     if (!optimistic.boost) held = false;
   }
   const open = (settings.windows || []).some((id) => state(id) && state(id).state === "on");
+  // While nobody is home the device changes nothing.
+  const running = deviceOn(settings.device, state(settings.device)) && !["away", "unknown"].includes(phase);
   let reason = "";
   let tone = heating ? "heat" : "";
   if (off) reason = "";
@@ -471,15 +508,20 @@ function roomState(hass, texts, room, optimistic) {
     tone = "heat";
   } else if (held && report.override_ends_at) {
     reason = t.byHand.replace("{t}", texts.clock(report.override_ends_at));
+  } else if (phase === "device" && settings.device) {
+    const device = state(settings.device);
+    reason = (settings.device_end ? t.deviceUntil : t.deviceActive)
+      .replace("{e}", (device && device.attributes.friendly_name) || settings.device)
+      .replace("{t}", settings.device_end || "");
   } else if (phase && t.phase[phase]) reason = t.phase[phase];
   return {
     climate, attrs, phase, report, off, heating, boost, held, open, tone,
     current: attrs.current_temperature,
     target: attrs.temperature,
     line: [reason, action].filter(Boolean).join(" · "),
-    next: settings.slots && !settings.schedule
-      ? texts.nextChange(settings)
-      : decision && decision.attributes.next_target_at
+    next: !settings.schedule && (settings.slots || (running && settings.device_start))
+      ? texts.nextChange(settings, running)
+      : !running && decision && decision.attributes.next_target_at
         ? `${texts.clock(decision.attributes.next_target_at)} → ${texts.one.format(decision.attributes.next_target)}`
         : null,
   };
@@ -935,7 +977,7 @@ class Dialog {
       return `<div class="group"><div class="hint" style="padding-top:11px">${esc(t.external.replace("{e}", this.label(settings.reference)))}</div></div>${link}`;
     }
     if (this.view === "contacts") return this.contacts();
-    if (this.view === "triggers") return this.triggers();
+    if (this.view === "triggers" || this.view === "devices") return this.picker(this.view);
     const info = roomState(this.hass, this.texts, room, this.card._optimistic[room.id]);
 
     const persons = Object.keys(this.hass.states).filter((id) => id.startsWith("person.")).sort();
@@ -961,9 +1003,28 @@ class Dialog {
       step: 30, min: 0, max: 1440, show: (v) => this.mins(v),
     }), d.override_minutes ? t.handHoldHint : t.handHoldOff);
     const planned = tracked || (d.slots || []).length > 0
-      || Boolean(settings && (settings.schedule || settings.device || settings.manual));
+      || Boolean(d.device || (settings && (settings.schedule || settings.manual)));
     temperature += `<div class="hint" style="padding-top:8px">${esc(planned
       ? t.tilePlan.replace("{n}", this.mins(d.override_minutes || 120)) : t.tileFixed)}</div>`;
+
+    const deviceState = d.device ? this.hass.states[d.device] : null;
+    let device = this.head("power-plug", "heat", t.device,
+      d.device ? (deviceOn(d.device, deviceState) ? t.on : t.off) : "");
+    if (d.device) {
+      device += `<div class="pick" style="padding-top:11px">
+        <button class="chip sel" data-act="device" data-id="">${esc(this.label(d.device))} ✕</button></div>`;
+      device += this.line(t.deviceTemp, this.step("rule", "device_temp", d.device_temp ?? Math.min(35, d.home + 2), {}));
+      const timed = Boolean(d.device_start || d.device_end);
+      device += this.line(t.deviceWindow,
+        `<button class="tog ${timed ? "on" : ""}" data-act="device-window"></button>`, t.deviceWindowHint);
+      if (timed) {
+        device += `<div class="line"><div class="l">${esc(t.from)}</div>
+          <input type="time" data-scope="rule" data-field="device_start" value="${esc(d.device_start || "")}">
+          <div>${esc(t.to)}</div><input type="time" data-scope="rule" data-field="device_end" value="${esc(d.device_end || "")}"></div>`;
+      }
+    } else device += `<div class="hint" style="padding-top:11px">${esc(t.noDevice)}</div>`;
+    device += `<div class="hint"${d.device ? ' style="padding-top:8px"' : ""}>${esc(t.deviceHint)}</div>`;
+    device += `<button class="add" data-act="devices">＋ ${esc(t.chooseDevice)}</button>`;
 
     let boost = this.head("fire", "heat", t.boost, t.boostHint);
     if (!settings) boost += `<div class="hint">${esc(t.firstSave)}</div>`;
@@ -1007,7 +1068,7 @@ class Dialog {
         step: 1, min: 0, max: 30, show: (v) => `${v} min`,
       }));
     }
-    return `<div class="group">${temperature}</div><div class="group">${boost}</div>
+    return `<div class="group">${temperature}</div><div class="group">${device}</div><div class="group">${boost}</div>
       <div class="group">${times}</div><div class="group">${airing}</div>${link}`;
   }
 
@@ -1080,19 +1141,23 @@ class Dialog {
       <div class="line"><div class="l"></div><button class="btn flat" data-act="view" data-view="main">${esc(t.done)}</button></div></div>`;
   }
 
-  triggers() {
+  /* One entity for a rule: the boost trigger or the device that brings comfort. */
+  picker(view) {
     const t = this.texts.t;
-    const chosen = this.draft.boost;
-    // What the installation switches itself can start nothing.
+    const device = view === "devices";
+    const chosen = device ? this.draft.device : this.draft.boost;
+    const domains = device ? DEVICES : SIGNALS;
+    // What the installation switches itself is neither a trigger nor a device.
     const own = new Set([...this.data.rooms.map((room) => room.valve), ...this.data.pumps.map((pump) => pump.entity)]);
     const all = Object.keys(this.hass.states).filter((id) =>
-      id === chosen || (SIGNALS.includes(id.split(".")[0]) && !own.has(id)));
+      id === chosen || (domains.includes(id.split(".")[0]) && !own.has(id)));
     const shown = all.map((id) => ({ id, name: this.label(id) }))
       .sort((a, b) => (b.id === chosen) - (a.id === chosen) || a.name.localeCompare(b.name));
-    return `<div class="group">${this.head("fire", "heat", t.chooseTrigger)}
-      <div class="hint">${esc(t.triggerHint)}</div>
+    const head = device ? this.head("power-plug", "heat", t.chooseDevice) : this.head("fire", "heat", t.chooseTrigger);
+    return `<div class="group">${head}
+      <div class="hint">${esc(device ? t.devicePick : t.triggerHint)}</div>
       <div class="line"><input type="search" data-act="filter" placeholder="${esc(t.search)}" value="${esc(this.filter)}"></div>
-      <div class="list">${shown.map((e) => `<button class="slot" data-act="trigger" data-id="${esc(e.id)}">
+      <div class="list">${shown.map((e) => `<button class="slot" data-act="${device ? "device" : "trigger"}" data-id="${esc(e.id)}">
         <span class="check ${e.id === chosen ? "on" : ""}">${e.id === chosen ? icon("check") : ""}</span>
         <span class="t">${esc(e.name)}<small>${esc(e.id)}</small></span></button>`).join("")}</div>
       <div class="line"><div class="l"></div><button class="btn flat" data-act="view" data-view="main">${esc(t.done)}</button></div></div>`;
@@ -1215,6 +1280,7 @@ class Dialog {
       const object = this.scope(data.scope);
       const fallback = {
         away: d.home - 3, delay: 30, boost_temp: Math.min(35, d.home + 2), boost_minutes: 60,
+        device_temp: Math.min(35, d.home + 2),
         window_temp: 12, window_minutes: 1, override_minutes: 0,
       }[data.field];
       const step = Number(data.step);
@@ -1237,7 +1303,17 @@ class Dialog {
       // One trigger per room; a tap on the chosen one takes it away.
       d.boost = data.id && data.id !== d.boost ? data.id : null;
       this.view = "main";
-    } else if (act === "triggers") { this.view = "triggers"; this.filter = "";
+    } else if (act === "triggers" || act === "devices") { this.view = act; this.filter = "";
+    } else if (act === "device") {
+      // One device per room; the ✕ takes it away with all that belongs to it.
+      d.device = data.id && data.id !== d.device ? data.id : null;
+      if (!d.device) { d.device_temp = null; d.device_start = null; d.device_end = null; }
+      else if (d.device_temp === null) d.device_temp = Math.min(35, d.home + 2);
+      this.view = "main";
+    } else if (act === "device-window") {
+      const timed = Boolean(d.device_start || d.device_end);
+      d.device_start = timed ? null : "20:00";
+      d.device_end = timed ? null : "22:00";
     } else if (act === "view") { this.view = data.view;
     } else if (act === "edit") { this.finishSlot(); this.edit = Number(data.index);
     } else if (act === "slot-add") {
@@ -1302,7 +1378,8 @@ class Dialog {
     const target = event.target;
     if (target.dataset.act !== "filter") return;
     this.filter = target.value;
-    const chosen = this.view === "triggers" ? [this.draft.boost] : this.draft.windows || [];
+    const chosen = this.view === "triggers" ? [this.draft.boost]
+      : this.view === "devices" ? [this.draft.device] : this.draft.windows || [];
     const filter = this.filter.toLowerCase();
     for (const row of this.root.querySelectorAll(".list .slot")) {
       const text = `${row.textContent} ${row.dataset.id}`.toLowerCase();

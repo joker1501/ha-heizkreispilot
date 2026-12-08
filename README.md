@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.9.1.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.9.2.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -46,7 +46,7 @@ Im Menü des Raums stehen unter **Fenster & Boost** die Fensterkontakte, der Zei
 
 | Einstellung | Verhalten |
 |---|---|
-| Gerät oder Komfortsignal | Liefert bei Ein einen Komfortsollwert. Ein optionales Zeitfenster kann über Mitternacht reichen. |
+| Gerätekomfort | Solange das gewählte Gerät an ist, gilt seine Komforttemperatur. Als Gerät gehen Schalter, Schalter-Helfer, Binärsensoren, Lichter und Abspielgeräte (Media-Player); ein Abspielgerät zählt als an, solange es nicht aus oder im Standby ist. Ein optionales Zeitfenster kann über Mitternacht reichen. Einstellbar auch in der Karte. |
 | Boost | Heizt den Raum für eine Zeit auf die Boost-Temperatur (ohne Angabe 2 °C über dem Zuhause-Wert, 60 Minuten). Du startest ihn mit dem Knopf **Boost** in der Karte, mit der Aktion `heizkreispilot.boost` oder über einen Auslöser: Ein Wechsel von Aus auf Ein startet den Timer. Ein weiterer Start beginnt die volle Dauer erneut. **Boost aus** bzw. `heizkreispilot.resume` beendet ihn. Nach dem Ablauf gilt wieder das passende Raumprofil. |
 | Fensterkontakte | Ein offener Kontakt senkt nach der eingestellten Wartezeit auf den Lüftungssollwert. Nach dem Schließen wird neu entschieden. |
 | Zuhause und Gäste | Personen und ein gemeinsames Zuhause-Signal lassen sich kombinieren. Der Gastschalter hält den Raum im Zuhause-Betrieb. |
@@ -122,7 +122,7 @@ HeizkreisPilot bringt eine eigene Karte mit. Sie zeigt die ganze Anlage und stel
 - Ist-Temperatur und was die Regelung gerade tut (heizt, wartet, Fenster offen, Boost · noch 24 min),
 - Sollwert mit **−** und **+**,
 - **Boost** bzw. **Boost aus**, **Zurück zum Plan** nach einer Änderung von Hand,
-- die nächste Schaltzeit, zum Beispiel „22:00 → 23,0“,
+- die nächste Schaltzeit, zum Beispiel „22:00 → 23,0“. Läuft gerade ein Gerätekomfort mit Zeitraum, zählt dessen Ende mit; die Kachel nennt dann auch das Gerät, zum Beispiel „Gerätekomfort: Szene Beamer bis 22:00“,
 - **Einstellen ›** öffnet alles zum Raum.
 
 Oben stehen Betriebsart, Störung, Pumpe, Außen- und Vorlauftemperatur. Unter **Anlage** liegen Pumpe, Nachtabsenkung und Betrieb.
@@ -134,6 +134,7 @@ Oben stehen Betriebsart, Störung, Pumpe, Außen- und Vorlauftemperatur. Unter *
 | Abschnitt | Was du einstellst |
 |---|---|
 | Temperatur | Raum heizen ein/aus, Zuhause-Temperatur, wer hier wohnt, Temperatur wenn niemand da ist, Wartezeit bis zum Absenken, wie lange eine Änderung am Thermostat gilt. |
+| Gerätekomfort | Gerät wählen (zum Beispiel die Beamer-Szene oder den Fernseher), Temperatur bei Gerät an, optional ein Zeitraum von/bis. Gilt, solange das Gerät an ist: Vorrang vor Zeitplan und Zeiten, nicht vor Abwesenheit, Fenster, Boost und Handbetrieb. |
 | Boost | Sofort starten für 30 Minuten, 1 oder 2 Stunden. Boost-Temperatur und Dauer des Boost-Knopfs. Optional ein Auslöser: ein Schalter oder Taster, der den Boost startet, wenn er von Aus auf Ein geht. |
 | Zeiten | Wochenplan als Balken und Liste. Zeit hinzufügen, ändern, löschen; Tage wählen. |
 | Fenster | Fensterkontakte wählen, Temperatur beim Lüften, Wartezeit nach dem Öffnen. |

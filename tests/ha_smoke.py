@@ -637,6 +637,38 @@ async def run(folder):
         assert "boost" not in entry.options["profile"]["comfort"][radiator_key]
         await hass.services.async_call(DOMAIN, "resume", radiator_only, blocking=True)
         assert entry.runtime_data.reports[radiator_report]["phase"] != "boost"
+        # Device comfort is set in the card and taken over while all runs on.
+        hass.states.async_set("media_player.beamer", "off")
+        running = entry.runtime_data
+        cinema = {"device": "media_player.beamer", "device_temp": 24}
+        evening = {"device_start": "22:00", "device_end": "01:00"}
+        reply = await card_save(rooms={"rule_" + radiator_key: {**cinema, **evening}})
+        assert reply == ("ok", None), reply
+        chosen = entry.options["profile"]["comfort"][radiator_key]
+        assert {**chosen, **cinema, **evening} == chosen, chosen
+        assert entry.runtime_data is running
+        for wrong, code in (
+            ({"device": "media_player.gone"}, "unknown_entity"),
+            ({"device": thermostat}, "invalid_entity"),
+            ({"device_temp": 40}, "numeric_range"),
+            ({"device_end": None}, "invalid_time"),
+        ):
+            reply = await card_save(rooms={"rule_" + radiator_key: wrong})
+            assert reply[0] == code, (wrong, reply)
+        assert entry.options["profile"]["comfort"][radiator_key] == chosen
+        all_day = {"device_start": None, "device_end": None}
+        assert (await card_save(rooms={"rule_" + radiator_key: all_day}))[0] == "ok"
+        hass.states.async_set("media_player.beamer", "playing")
+        await hass.async_block_till_done()
+        await running.comfort.update(None)
+        report = running.reports[radiator_report]
+        assert (report["phase"], report["target_celsius"]) == ("device", 24), report
+        gone = {"rule_" + radiator_key: {"device": None}}
+        assert (await card_save(rooms=gone)) == ("ok", None)
+        left = entry.options["profile"]["comfort"][radiator_key]
+        assert not [field for field in left if field.startswith("device")], left
+        await running.comfort.update(None)
+        assert running.reports[radiator_report]["phase"] != "device"
         try:
             await hass.services.async_call(
                 DOMAIN, "boost", {"entity_id": ["climate.unknown"]}, blocking=True
