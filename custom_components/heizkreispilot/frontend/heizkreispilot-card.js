@@ -1148,7 +1148,7 @@ class Dialog {
     const chosen = device ? this.draft.device : this.draft.boost;
     const domains = device ? DEVICES : SIGNALS;
     // What the installation switches itself is neither a trigger nor a device.
-    const own = new Set([...this.data.rooms.map((room) => room.valve), ...this.data.pumps.map((pump) => pump.entity)]);
+    const own = new Set([...this.data.rooms.flatMap((room) => room.valves || [room.valve]), ...this.data.pumps.map((pump) => pump.entity)]);
     const all = Object.keys(this.hass.states).filter((id) =>
       id === chosen || (domains.includes(id.split(".")[0]) && !own.has(id)));
     const shown = all.map((id) => ({ id, name: this.label(id) }))

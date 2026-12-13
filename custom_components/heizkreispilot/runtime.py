@@ -17,7 +17,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .layout import DOMAIN, input_ids, valves_for
+from .layout import DOMAIN, input_ids, room_valves, valves_for
 from .plant import Plant
 from .comfort import ComfortProfiles
 from . import legacy
@@ -229,7 +229,10 @@ class Runtime:
             found.update(
                 f"alarm_heating_fbh_{key}_{kind}" for kind in ("sensor", "cold")
             )
-            found.add("alarm_heating_fbh_valve_" + room["valve"].split(".", 1)[-1])
+            found.update(
+                "alarm_heating_fbh_valve_" + valve.split(".", 1)[-1]
+                for valve in room_valves(room)
+            )
         for key, pump in self.profile["pumps"].items():
             if pump["kind"] == "pressure":
                 found.update(
@@ -245,8 +248,9 @@ class Runtime:
             for kind in ("device_program_", "setpoint_rejected_")
         }
         possible.update(
-            "actuator_conflict_" + r["valve"].split(".", 1)[1]
+            "actuator_conflict_" + valve.split(".", 1)[1]
             for r in self.profile["rooms"].values()
+            for valve in room_valves(r)
         )
         # An alarm that is still due is raised again by its controller, which
         # also clears one that stays quiet after a reload.
@@ -262,21 +266,21 @@ class Runtime:
     def check_conflicts(self, _now=None):
         found = legacy.conflicts(self.hass, self.profile)
         for room in self.profile["rooms"].values():
-            valve = room["valve"]
-            issue_id = "actuator_conflict_" + valve.split(".", 1)[1]
-            if valve in found:
-                self.sync_issue(
-                    issue_id,
-                    "actuator_conflict",
-                    {
-                        "room": room["name"],
-                        "valve": valve,
-                        "thermostats": ", ".join(found[valve]),
-                    },
-                    "error" if self.active else "warning",
-                )
-            else:
-                self.sync_issue(issue_id)
+            for valve in room_valves(room):
+                issue_id = "actuator_conflict_" + valve.split(".", 1)[1]
+                if valve in found:
+                    self.sync_issue(
+                        issue_id,
+                        "actuator_conflict",
+                        {
+                            "room": room["name"],
+                            "valve": valve,
+                            "thermostats": ", ".join(found[valve]),
+                        },
+                        "error" if self.active else "warning",
+                    )
+                else:
+                    self.sync_issue(issue_id)
 
     def snapshot(self):
         result = {}
@@ -411,7 +415,9 @@ class Runtime:
         elif service in ("switch/turn_on", "homematicip_local/switch_set_on_time"):
             snap = self.snapshot()
             room_key, room = next(
-                (k, r) for k, r in self.profile["rooms"].items() if r["valve"] == key
+                (k, r)
+                for k, r in self.profile["rooms"].items()
+                if key in room_valves(r)
             )
             intent = snap.get(room.get("source") or "local." + room_key, {})
             if intent.get("state") not in ("auto", "heat") or snap.get(key, {}).get(
@@ -431,14 +437,17 @@ class Runtime:
                 current
             ) >= limit + room.get("band", 0.25):
                 raise ValueError("Room is already warm")
+            # The valves of the room open together; each takes a place.
+            own = room_valves(room)
             others = [
-                r["valve"]
+                valve
                 for r in self.profile["rooms"].values()
-                if r["circuit"] == room["circuit"] and r["valve"] != key
+                if r["circuit"] == room["circuit"] and r is not room
+                for valve in room_valves(r)
             ]
             if (
-                sum(snap.get(v, {}).get("state") != "off" for v in others)
-                >= self.profile["circuits"][room["circuit"]]["limit"]
+                sum(snap.get(v, {}).get("state") != "off" for v in others) + len(own)
+                > self.profile["circuits"][room["circuit"]]["limit"]
             ):
                 raise ValueError("Circuit capacity reached")
         await self.hass.services.async_call(domain, name, data, blocking=True)
@@ -466,9 +475,10 @@ class Runtime:
                 if p["kind"] == "relay"
             ]
             switches.extend(
-                r["valve"]
+                valve
                 for r in self.profile["rooms"].values()
                 if r["driver"] == "switch"
+                for valve in room_valves(r)
             )
             for key in switches:
                 try:

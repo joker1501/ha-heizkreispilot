@@ -2,6 +2,19 @@
 
 Ältere Versionen stehen bei den [Releases auf GitHub](https://github.com/joker1501/ha-heizkreispilot/releases).
 
+## 0.10.0
+
+**Mehrere Ventile in einem Raum.** Raum → **Name, Fühler & Ventil** → **Weitere Ventile dieses Raums**.
+
+- Für Räume mit mehreren Heizschleifen: bis zu fünf weitere Ventile neben dem ersten. Der Raum behält einen Thermostat und eine Kachel.
+- Alle Ventile des Raums öffnen und schließen gemeinsam, jedes mit eigenem Abschalt-Timer.
+- Am Verteiler und für die Pumpe zählt jedes Ventil einzeln. Der Raum startet erst, wenn genug Plätze frei sind. Reicht die Grenze des Heizkreises nicht für alle Ventile des Raums, lehnt der Dialog die Eingabe mit einem Hinweis ab.
+- Ein Raum mit mehreren Ventilen wird nicht ausgehungert: Nach einem Heizfenster Wartezeit nehmen ihm nachrangige Räume desselben Verteilers frei werdende Plätze nicht mehr weg.
+- Störungen nennen das betroffene Ventil.
+- Kommt ein Ventil dazu oder fällt eines weg, lernt der Raum sein Wärmemodell neu.
+
+Räume mit einem Ventil laufen unverändert weiter.
+
 ## 0.9.2
 
 **Gerätekomfort in der Karte einstellen.** Raum → **Einstellen** → Abschnitt **Gerätekomfort**.

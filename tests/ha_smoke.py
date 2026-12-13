@@ -103,7 +103,15 @@ async def run(folder):
         # The first room brings its manifold along and needs no circuit choice.
         form = await open_step("rooms", "room_add")
         fields = [str(key) for key in form["data_schema"].schema]
-        assert fields == ["name", "sensor", "valve", "setpoint", "limit", "advanced"]
+        assert fields == [
+            "name",
+            "sensor",
+            "valve",
+            "more_valves",
+            "setpoint",
+            "limit",
+            "advanced",
+        ], fields
         advanced = form["data_schema"].schema["advanced"]
         assert advanced.options == {"collapsed": True}, advanced.options
         # Folded settings keep their defaults; the driver follows the valve entity.
@@ -799,6 +807,49 @@ async def run(folder):
         await hass.async_block_till_done()
         (room,) = entry.options["profile"]["rooms"].values()
         assert room["sensor"] == "sensor.other_room" and entry.options["active"], room
+        # A room with several loops: further valves need their places at the
+        # manifold and have to exist like every other switched entity.
+        hass.states.async_set("switch.test_valve_2", "off")
+        hass.states.async_set("switch.test_valve_3", "off")
+        wide = {**values, "sensor": "sensor.other_room"}
+        form = await open_step(*room_steps, "room")
+        refused = await configure(
+            form["flow_id"],
+            {**wide, "more_valves": ["switch.test_valve_2", "switch.test_valve_3"]},
+        )
+        assert refused["errors"] == {"base": "limit_below_valves"}, refused
+        refused = await configure(
+            form["flow_id"], {**wide, "more_valves": ["switch.test_valve"]}
+        )
+        assert refused["errors"] == {"base": "duplicate_entity"}, refused
+        refused = await configure(
+            form["flow_id"], {**wide, "more_valves": ["switch.missing_valve"]}
+        )
+        assert refused["errors"], refused
+        done = await configure(
+            form["flow_id"], {**wide, "more_valves": ["switch.test_valve_2"]}
+        )
+        assert done["type"] == "create_entry", done
+        await hass.async_block_till_done()
+        (room,) = entry.options["profile"]["rooms"].values()
+        assert room["more_valves"] == ["switch.test_valve_2"] and room["driver"], room
+        assert (
+            entry.options["active"] is True and entry.state == ConfigEntryState.LOADED
+        )
+        manager = entry.runtime_data.lanes[0].plant.components["fbh_manager"]
+        assert manager.members["switch.test_valve"] == [
+            "switch.test_valve",
+            "switch.test_valve_2",
+        ], manager.members
+        form = await open_step(*room_steps, "room")
+        shown = suggested(form["data_schema"])
+        assert shown["more_valves"] == ["switch.test_valve_2"], shown
+        # Emptying the field makes it a room with one valve again.
+        done = await configure(form["flow_id"], wide)
+        assert done["type"] == "create_entry", done
+        await hass.async_block_till_done()
+        (room,) = entry.options["profile"]["rooms"].values()
+        assert "more_valves" not in room and entry.options["active"], room
         # An old thermostat switching the valve again refuses such a change.
         await hass.services.async_call(
             "climate",

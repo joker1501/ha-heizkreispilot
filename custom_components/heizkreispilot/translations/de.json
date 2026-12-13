@@ -77,6 +77,7 @@
           "circuit": "Heizkreis",
           "sensor": "Raumtemperatursensor",
           "valve": "Ventil (Ein = öffnet)",
+          "more_valves": "Weitere Ventile dieses Raums (optional)",
           "setpoint": "Temperatur (°C)",
           "limit": "Ventile, die am Verteiler gleichzeitig offen sein dürfen"
         },
@@ -99,6 +100,9 @@
               "source": "Nur wenn ein anderer Thermostat den Sollwert vorgeben soll."
             }
           }
+        },
+        "data_description": {
+          "more_valves": "Für Räume mit mehreren Heizschleifen. Alle Ventile öffnen und schließen gemeinsam; jedes zählt am Verteiler und für die Pumpe einzeln."
         }
       },
       "pump": {
@@ -283,6 +287,7 @@
           "circuit": "Heizkreis",
           "sensor": "Raumtemperatursensor",
           "valve": "Ventil (Ein = öffnet)",
+          "more_valves": "Weitere Ventile dieses Raums (optional)",
           "setpoint": "Temperatur (°C)",
           "limit": "Ventile, die am Verteiler gleichzeitig offen sein dürfen"
         },
@@ -303,6 +308,9 @@
               "extend": "Bei großem Rückstand bleibt das Ventil ohnehin offen, solange kein anderer Raum am Verteiler wartet."
             }
           }
+        },
+        "data_description": {
+          "more_valves": "Für Räume mit mehreren Heizschleifen. Alle Ventile öffnen und schließen gemeinsam; jedes zählt am Verteiler und für die Pumpe einzeln."
         }
       },
       "rooms": {
@@ -408,7 +416,8 @@
       "invalid_days": "Wähle mindestens einen Tag.",
       "slots_or_schedule": "Verwende entweder einen HA-Wochenplan oder Zeitfenster.",
       "active_bindings": "Die Anlage regelt aktiv, deshalb muss alles zugeordnet und vorhanden sein. Bitte prüfen: {problem}",
-      "active_conflict": "Die Anlage regelt aktiv. Schalte zuerst diese Thermostate aus, sie schalten noch ein Ventil: {problem}"
+      "active_conflict": "Die Anlage regelt aktiv. Schalte zuerst diese Thermostate aus, sie schalten noch ein Ventil: {problem}",
+      "limit_below_valves": "Der Raum hat mehr Ventile, als am Verteiler gleichzeitig offen sein dürfen. Erhöhe die Grenze des Heizkreises oder wähle weniger Ventile."
     },
     "abort": {
       "no_legacy": "Kein Thermostat gefunden, der ein Ventil schaltet.",

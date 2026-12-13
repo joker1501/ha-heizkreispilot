@@ -727,6 +727,249 @@ class SystemTests(unittest.TestCase):
         )
         self.assertEqual(plant.report()["room_a"]["decision"], "extend")
 
+    def two_loops(self, limit=2):
+        """Room c gets a second loop; room d shares its manifold."""
+        self.cfg["circuits"]["2"]["limit"] = limit
+        self.cfg["rooms"]["c"]["more_valves"] = ["switch.c2"]
+        self.cfg["rooms"]["d"] = dict(self.cfg["rooms"]["c"], name="d")
+        self.cfg["rooms"]["d"].update(sensor="sensor.d", valve="switch.d")
+        del self.cfg["rooms"]["d"]["more_valves"]
+        self.cfg = layout.validate(self.cfg)
+        self.state("sensor.d", "18.5")
+        self.state("local.d", "heat", {"temperature": 22})
+        for valve in ("switch.c2", "switch.d"):
+            self.state(valve, "off")
+
+    def switched(self, name="switch/turn_on"):
+        return [d["entity_id"] for n, d in self.calls if n == name]
+
+    def test_valves_of_one_room_switch_together_and_each_takes_a_place(self):
+        self.two_loops()
+        self.assertEqual(
+            layout.valves_for(self.cfg, {"circuits": ["2"]}),
+            ["switch.c", "switch.c2", "switch.d"],
+        )
+        self.assertIn("switch.c2", layout.input_ids(self.cfg))
+        plant = self.start()
+        m = plant.components["fbh_manager"]
+        self.assertEqual(plant.drivers["switch.c2"], "switch")
+        m.request_heat(2, "switch.c", 900, 2)
+        m.request_heat(2, "switch.d", 900, 1)
+        m._dispatch({})
+        self.assertEqual(self.switched(), ["switch.c", "switch.c2"])
+        for valve in ("switch.c", "switch.c2"):
+            self.state(valve, "on", age=0)
+        plant.states = copy.deepcopy(self.states)
+        # Both places of the manifold are taken: room d waits.
+        self.now += 10
+        m._dispatch({})
+        self.assertEqual(self.switched(), ["switch.c", "switch.c2"])
+        self.assertTrue(m.get_heat_status("switch.d")["available_in"] > 0)
+        # The software pulse ends for both valves.
+        self.now += 1010
+        m._dispatch({})
+        self.assertEqual(self.switched("switch/turn_off"), ["switch.c", "switch.c2"])
+        # One valve still open keeps the room on and its places taken.
+        self.state("switch.c", "off", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.now += 10
+        m.request_heat(2, "switch.d", 900, 1)
+        m._dispatch({})
+        self.assertEqual(m._state["switch.c"], "on")
+        self.assertEqual(plant.report()["room_c"]["valve_feedback"], "on")
+        self.assertNotIn("switch.d", self.switched())
+        self.state("switch.c2", "off", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.now += 10
+        m.request_heat(2, "switch.d", 900, 1)
+        m._dispatch({})
+        self.assertEqual(m._state["switch.c"], "off")
+        self.assertEqual(self.switched()[-1], "switch.d")
+
+    def test_every_valve_of_a_room_gets_its_hardware_timer(self):
+        self.cfg["circuits"]["1"]["limit"] = 2
+        self.cfg["rooms"]["a"]["more_valves"] = ["switch.a2"]
+        self.cfg = layout.validate(self.cfg)
+        self.state("switch.a2", "off")
+        m = self.start().components["fbh_manager"]
+        m.request_heat(1, "switch.a", 900, 1)
+        m._dispatch({})
+        timer = "homematicip_local/switch_set_on_time"
+        self.assertEqual(
+            [(n, d["entity_id"]) for n, d in self.calls],
+            [
+                (timer, "switch.a"),
+                ("switch/turn_on", "switch.a"),
+                (timer, "switch.a2"),
+                ("switch/turn_on", "switch.a2"),
+            ],
+        )
+        self.assertEqual(
+            {d.get("on_time") for n, d in self.calls if n == timer}, {1008}
+        )
+
+    def test_room_with_two_valves_needs_two_places_and_is_not_starved(self):
+        self.two_loops()
+        plant = self.start()
+        m = plant.components["fbh_manager"]
+        # Room d runs: one place is left, too few for room c.
+        m.request_heat(2, "switch.d", 900, 1)
+        m._dispatch({})
+        self.state("switch.d", "on", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.now += 10
+        m.request_heat(2, "switch.c", 900, 5)
+        m._dispatch({})
+        self.assertEqual(self.switched(), ["switch.d"])
+        status = m.get_heat_status("switch.c")
+        self.assertGreater(status["available_in"], 600)
+        # Room d sees that another room waits for places.
+        m.note_need("switch.c", True, 600)
+        self.assertTrue(m.get_heat_status("switch.d")["contended"])
+        # A third room of the manifold would fit. Once room c has waited a
+        # window it ranks first, so the free place is kept for it.
+        self.cfg["rooms"]["e"] = dict(self.cfg["rooms"]["d"], name="e")
+        m.valve_circuits["switch.e"] = "2"
+        m.all_valves.append("switch.e")
+        m.members["switch.e"] = ["switch.e"]
+        m.owner["switch.e"] = "switch.e"
+        self.state("switch.e", "off")
+        plant.states = copy.deepcopy(self.states)
+        m._refresh_valve("switch.e", self.now)
+        m._changed["switch.e"] = self.now - 900
+        m.request_heat(2, "switch.e", 900, 1)
+        m.requests["switch.c"]["waiting"] = self.now - 1300
+        m._dispatch({})
+        self.assertEqual(self.switched(), ["switch.d"])
+        # A room that ranks higher still goes first.
+        m.request_heat(2, "switch.e", 900, 9)
+        m._dispatch({})
+        self.assertEqual(self.switched(), ["switch.d", "switch.e"])
+
+    def test_alarm_names_the_valve_of_a_room_that_does_not_follow(self):
+        self.two_loops()
+        self.cfg["rooms"]["c"]["name"] = "Wohnzimmer"
+        plant = self.start()
+        m = plant.components["fbh_manager"]
+        for attempt in range(3):
+            m.request_heat(2, "switch.c", 900, 1)
+            m._dispatch({})
+            self.assertEqual(self.switched()[-2:], ["switch.c", "switch.c2"])
+            # Only the first valve answers.
+            self.state("switch.c", "on", age=0)
+            plant.states = copy.deepcopy(self.states)
+            for _ in range(3):
+                self.now += 30
+                m._dispatch({})
+            self.assertEqual(m._on_fail.get("switch.c2"), attempt + 1)
+            self.assertNotIn("switch.c", m._on_fail)
+            self.state("switch.c", "off", age=0)
+            plant.states = copy.deepcopy(self.states)
+            self.now += 1500
+            m._dispatch({})
+        notes = {
+            d["notification_id"]: d["message"]
+            for n, d in self.calls
+            if n == "persistent_notification/create"
+        }
+        self.assertEqual(list(notes), ["fbh_valve_c2"])
+        self.assertIn(
+            "Heizungsaktor Wohnzimmer (switch.c2) schaltet nicht ein",
+            notes["fbh_valve_c2"],
+        )
+        # A valve that stays open after the stop is named, and both are asked again.
+        m.request_heat(2, "switch.c", 900, 1)
+        m._dispatch({})
+        for valve in ("switch.c", "switch.c2"):
+            self.state(valve, "on", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.now += 700
+        m._dispatch({})
+        self.calls.clear()
+        m.request_heat(2, "switch.c", 0, 0, force_off=True)
+        self.assertEqual(self.switched("switch/turn_off"), ["switch.c", "switch.c2"])
+        self.state("switch.c", "off", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.now += 400
+        m._dispatch({})
+        self.assertEqual(self.switched("switch/turn_off").count("switch.c2"), 2)
+        self.assertIn(
+            "(switch.c2) schaltet nicht ab",
+            [d["message"] for n, d in self.calls if n.endswith("/create")][-1],
+        )
+
+    def test_second_valve_opened_from_outside_is_closed_and_unknown_one_blocks(self):
+        self.two_loops()
+        self.state("switch.c2", "on", age=0)
+        plant = self.start()
+        m = plant.components["fbh_manager"]
+        self.assertTrue(m.active["2"]["switch.c"]["unmanaged"])
+        self.now += 610
+        m._dispatch({})
+        self.assertEqual(self.switched("switch/turn_off"), ["switch.c", "switch.c2"])
+        self.state("switch.c2", "off", age=0)
+        plant.states = copy.deepcopy(self.states)
+        m._dispatch({})
+        self.assertEqual(m.active["2"], {})
+        # A valve that does not report may be open: no start, one place kept.
+        self.state("switch.c2", "unavailable", age=0)
+        plant.states = copy.deepcopy(self.states)
+        self.calls.clear()
+        self.now += 400
+        m.request_heat(2, "switch.c", 900, 5)
+        m.request_heat(2, "switch.d", 900, 1)
+        m._dispatch({})
+        self.assertEqual(self.switched(), ["switch.d"])
+        self.assertEqual(m.get_heat_status("switch.c")["state"], "unavailable")
+
+    def test_rooms_with_two_valves_heat_like_the_others(self):
+        self.two_loops(limit=3)
+        plant = self.start()
+        self.run_plant(plant, 7200)
+
+        def count(name, valve):
+            return sum(
+                1 for n, d in self.calls if n == name and d.get("entity_id") == valve
+            )
+
+        self.assertGreaterEqual(count("switch/turn_on", "switch.c"), 1)
+        for name in ("switch/turn_on", "switch/turn_off"):
+            self.assertEqual(count(name, "switch.c"), count(name, "switch.c2"), name)
+        self.assertGreaterEqual(count("switch/turn_on", "switch.d"), 1)
+        self.assertIn(plant.report()["room_c"]["decision"], {"heat", "hold", "extend"})
+
+    def test_more_valves_are_checked(self):
+        self.cfg["rooms"]["c"]["more_valves"] = ["switch.c2"]
+        layout.validate(self.cfg)
+        for change, code in (
+            (
+                ("rooms", "c", "more_valves", ["switch.c2", "switch.c3"]),
+                "limit_below_valves",
+            ),
+            (("circuits", "2", "limit", 1), "limit_below_valves"),
+            (("rooms", "c", "more_valves", ["switch.a"]), "duplicate_entity"),
+            (("rooms", "c", "more_valves", ["switch.c"]), "duplicate_entity"),
+            (("rooms", "c", "more_valves", ["switch.pump"]), "duplicate_entity"),
+            (("rooms", "c", "more_valves", ["light.c2"]), "invalid_entity"),
+            (("rooms", "c", "more_valves", []), "invalid_profile"),
+            (("rooms", "c", "more_valves", "switch.c2"), "invalid_profile"),
+        ):
+            bad = copy.deepcopy(self.cfg)
+            section, key, field, value = change
+            bad[section][key][field] = value
+            with self.assertRaisesRegex(ValueError, code, msg=change):
+                layout.validate(bad)
+        # A further valve changes how the room heats: what was learned starts anew.
+        plant_module = importlib.import_module(PKG + ".plant")
+        root = Path(self.temp.name)
+        with_two = plant_module.room_store(root, "c", self.cfg["rooms"]["c"])
+        del self.cfg["rooms"]["c"]["more_valves"]
+        alone = plant_module.room_store(root, "c", self.cfg["rooms"]["c"])
+        self.assertNotEqual(with_two, alone)
+        self.assertEqual(
+            alone, plant_module.room_store(root, "c", profile()["rooms"]["c"])
+        )
+
     def test_alarms_name_the_room_and_pump(self):
         self.cfg["rooms"]["a"]["name"] = "Bad"
         m = self.start().components["fbh_manager"]

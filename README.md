@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.9.2.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.10.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -13,7 +13,7 @@ In HACS unter **Benutzerdefinierte Repositories** dieses [GitHub-Repository](htt
 1. Kopiere den Ordner `custom_components/heizkreispilot` aus dem Paket in den gleichnamigen Unterordner deines Home-Assistant-Konfigurationsordners. Neben `configuration.yaml` liegt dann `custom_components/heizkreispilot/manifest.json`.
 2. Starte Home Assistant neu. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen → HeizkreisPilot**.
 3. Vergib einen Namen. Wenn du bereits ein Heizungsprofil als JSON-Datei hast, kannst du es in diesem Dialog laden.
-4. Öffne **Konfigurieren → Räume → Raum hinzufügen**. Name, Temperatursensor, Ventilschalter und die gewünschte Temperatur genügen; HeizkreisPilot legt dazu einen Raumthermostat an. Der erste Raum legt den Heizkreis gleich mit an: Gib an, wie viele Ventile am Verteiler gleichzeitig eingeschaltet sein dürfen. Ventilansteuerung, Öffnungszeit und Grenzen stehen eingeklappt unter **Erweitert** und passen für übliche thermische Stellantriebe. Dort wählst du auch einen bestehenden Thermostat als Sollwertquelle, falls ein anderer Thermostat den Sollwert vorgeben soll. Die Sollwertquelle darf denselben Aktor nicht zusätzlich schalten. Schaltet ein alter Thermostat das Ventil noch, hilft **Raum von einem alten Thermostat übernehmen** (siehe [Umstieg von einem alten Thermostat](#umstieg-von-einem-alten-thermostat)).
+4. Öffne **Konfigurieren → Räume → Raum hinzufügen**. Name, Temperatursensor, Ventilschalter und die gewünschte Temperatur genügen; HeizkreisPilot legt dazu einen Raumthermostat an. Hat der Raum mehrere Heizschleifen mit eigenen Ventilen, trägst du die übrigen unter **Weitere Ventile dieses Raums** ein (siehe [Ventile und Pumpen](#ventile-und-pumpen)). Der erste Raum legt den Heizkreis gleich mit an: Gib an, wie viele Ventile am Verteiler gleichzeitig eingeschaltet sein dürfen. Ventilansteuerung, Öffnungszeit und Grenzen stehen eingeklappt unter **Erweitert** und passen für übliche thermische Stellantriebe. Dort wählst du auch einen bestehenden Thermostat als Sollwertquelle, falls ein anderer Thermostat den Sollwert vorgeben soll. Die Sollwertquelle darf denselben Aktor nicht zusätzlich schalten. Schaltet ein alter Thermostat das Ventil noch, hilft **Raum von einem alten Thermostat übernehmen** (siehe [Umstieg von einem alten Thermostat](#umstieg-von-einem-alten-thermostat)).
 5. Trage unter **Heizung → Nachtabsenkung & Temperatursensoren** die Nachtabsenkung deiner Heizung ein (siehe [Nachtabsenkung und Vorausschau](#nachtabsenkung-und-vorausschau)) und ergänze bei Bedarf Außen- und Vorlauftemperatursensor. Temperaturquellen benötigen eine gültige Temperatureinheit. HA rechnet sie intern in Celsius um.
 6. Richte unter **Heizung** die Pumpe ein. Gibt es mehrere Heizkreise, legst du die weiteren dort an und wählst bei Raum und Pumpe den passenden; ohne Auswahl versorgt eine neue Pumpe alle Kreise.
 
@@ -88,6 +88,16 @@ Bei Aqara über Zigbee2MQTT kannst du zusätzlich den **Eingang für externe Tem
 ## Ventile und Pumpen
 
 **Ventile.** Die Integration unterstützt schaltbare, stromlos geschlossene Stellantriebe. Bei Homematic IP Local setzt sie vor jedem Start `homematicip_local.switch_set_on_time`. Ein fehlgeschlagener Timer verhindert den Start. Bei gewöhnlichen `switch`-Ventilen plant HA das Ausschalten. Bei einem HA-Ausfall kann ein gewöhnlicher Ausgang bis zur Rückkehr von HA eingeschaltet bleiben. Für eine autonome Abschaltgrenze braucht er einen Gerätetimer. Modulierende 0–10-V-Ventile benötigen einen anderen Treiber.
+
+**Mehrere Ventile in einem Raum.** Ein Raum mit mehreren Heizschleifen bekommt neben seinem Ventil bis zu fünf **weitere Ventile** (Raum → **Name, Fühler & Ventil**). Der Raum bleibt ein Raum mit einem Thermostat und einer Kachel:
+
+- Alle Ventile des Raums öffnen und schließen gemeinsam. Jedes bekommt seinen eigenen Abschalt-Timer.
+- Am Verteiler und für die Pumpe zählt jedes Ventil einzeln. Ein Raum mit zwei Ventilen startet erst, wenn zwei Plätze frei sind. Die Grenze des Heizkreises muss deshalb mindestens so groß sein wie die Zahl der Ventile des Raums; sonst lehnt der Dialog die Eingabe ab.
+- Wartet ein solcher Raum länger als ein Heizfenster auf seine Plätze, nehmen ihm nachrangige Räume desselben Verteilers frei werdende Plätze nicht mehr weg.
+- Der Raum gilt als heizend, solange eines seiner Ventile ein meldet, und als aus, wenn alle aus melden. Meldet eines keinen Zustand, startet der Raum nicht.
+- Störungen nennen das betroffene Ventil: eines, das nicht mit den anderen einschaltet, nicht abschaltet oder nicht erreichbar ist.
+- Die Ventilansteuerung gilt für alle Ventile des Raums. Bei **Automatisch erkennen** nutzt HeizkreisPilot den Gerätetimer von Homematic IP Local nur, wenn alle Ventile des Raums von dort kommen.
+- Kommt ein Ventil dazu oder fällt eines weg, lernt der Raum sein Wärmemodell neu.
 
 **Relaispumpe.** Lege sie unter **Konfigurieren → Heizung → Pumpe hinzufügen (Ein/Aus)** an und wähle den Pumpenschalter. Die versorgten Kreise wählst du nur bei mehreren Heizkreisen; voreingestellt sind alle. Die Öffnungszeit steht unter **Erweitert**. Die Pumpe startet, sobald mindestens ein Ventilschalter dieser Kreise für die eingestellte Dauer eingeschaltet ist. Meldet kein Ventil mehr einen offenen Weg, bekommt die Pumpe einen Ausschaltbefehl. Beim Wechsel von einem Raum zum nächsten läuft eine laufende Pumpe durch, wenn das nächste Ventil innerhalb der halben Öffnungszeit eingeschaltet wurde: Das alte Ventil schließt dann noch, während das neue schon öffnet. Auf diese Regel hin startet sie nie. Das Verfahren setzt Anlagen voraus, bei denen die Umwälzpumpe so geschaltet werden darf. Die Ventilstellung wird aus der Schalterrückmeldung und Öffnungszeit abgeleitet.
 

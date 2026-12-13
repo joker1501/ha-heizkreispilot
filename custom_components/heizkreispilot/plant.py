@@ -7,14 +7,20 @@ from pathlib import Path
 import time
 
 from .engine import Component, Engine
-from .layout import valves_for
+from .layout import room_valves, valves_for
 from .manager import Manager
 from .pressure import PressurePump
 from .thermostat import Room
 
 
 def room_store(root, key, room):
-    binding = (room["sensor"], room["valve"], room.get("source", ""))
+    # A further valve changes how the room heats, so what was learned starts anew.
+    binding = (
+        room["sensor"],
+        room["valve"],
+        room.get("source", ""),
+        *room.get("more_valves", ()),
+    )
     digest = hashlib.sha256("|".join(binding).encode()).hexdigest()[:12]
     return root / "rooms" / (key + "-" + digest)
 
@@ -106,7 +112,9 @@ class Plant(Engine):
         if not rooms:
             return
         binding = {r["valve"]: r["circuit"] for r in rooms.values()}
-        self.drivers = {r["valve"]: r["driver"] for r in rooms.values()}
+        self.drivers = {
+            valve: r["driver"] for r in rooms.values() for valve in room_valves(r)
+        }
         parallel = {k: int(c["limit"]) for k, c in self.profile["circuits"].items()}
         delay_path = self.root / "delays.json"
         delay_path.write_text(
@@ -118,6 +126,7 @@ class Plant(Engine):
             "fbh_manager",
             dict(
                 valve_circuits=binding,
+                valve_members={r["valve"]: room_valves(r) for r in rooms.values()},
                 valve_names={r["valve"]: r["name"] for r in rooms.values()},
                 parallel=parallel,
                 notify_enabled=self.active,
@@ -159,6 +168,14 @@ class Plant(Engine):
                 model_file=str(folder / "model.json"),
             )
             self.rooms[key] = self.add(Room, "fbh_ki_" + key, args)
+
+    @staticmethod
+    def feedback(controller, room):
+        """What the valves of a room report: on while any of them is on."""
+        states = [controller.get_state(valve) for valve in room_valves(room)]
+        if "on" in states:
+            return "on"
+        return next((state for state in states if state != "off"), "off")
 
     def report(self):
         if self.pump_key is not None:
@@ -204,7 +221,7 @@ class Plant(Engine):
                 else None,
                 model_validated=r._thermal.validated,
                 wait_seconds=p.get("allocation_wait_seconds"),
-                valve_feedback=r.get_state(r.valve_switch),
+                valve_feedback=self.feedback(r, self.profile["rooms"][key]),
                 # Setpoint the room is regulated to (after the night setback) and
                 # the next change the plan already accounts for.
                 target=round(r.target, 2) if r.target is not None else None,

@@ -33,6 +33,7 @@ from .layout import (
     SIGNAL_DOMAINS,
     blank,
     input_ids,
+    room_valves,
     slot,
     validate,
     valves_for,
@@ -242,7 +243,7 @@ PUMP_BINDINGS = ("kind", "entity", "mode", "control", "circuits") + tuple(
 
 def bindings(profile):
     """What active control reads and switches; the rest are names and numbers."""
-    fields = ("sensor", "valve", "source", "driver", "circuit")
+    fields = ("sensor", "valve", "more_valves", "source", "driver", "circuit")
     return (
         {k: [r.get(f) for f in fields] for k, r in profile["rooms"].items()},
         {
@@ -1097,6 +1098,14 @@ class Options(config_entries.OptionsFlow):
         fields += [
             ("sensor", entity("sensor"), True),
             ("valve", entity("switch"), True),
+            # Further loops of the same room; they open together with the first.
+            (
+                "more_valves",
+                sel.EntitySelector(
+                    sel.EntitySelectorConfig(domain="switch", multiple=True)
+                ),
+                False,
+            ),
         ]
         if takeover or self.room is None:
             fields.append(("setpoint", number(5, 35, 0.1), False))
@@ -1126,11 +1135,20 @@ class Options(config_entries.OptionsFlow):
             **flat(user_input),
         }
         values["delay"] = int(values["delay"])
+        if not values.get("more_valves"):
+            values.pop("more_valves", None)
         if values["driver"] == "auto":
-            # Homematic IP Local switches carry a hardware timer.
-            row = er.async_get(self.hass).async_get(values.get("valve") or "")
+            # Homematic IP Local switches carry a hardware timer. One driver
+            # serves all valves of the room, so every one of them has to.
+            registry = er.async_get(self.hass)
+            rows = [
+                registry.async_get(valve or "")
+                for valve in (values.get("valve"), *values.get("more_valves", ()))
+            ]
             values["driver"] = (
-                "homematic" if row and row.platform == "homematicip_local" else "switch"
+                "homematic"
+                if all(row and row.platform == "homematicip_local" for row in rows)
+                else "switch"
             )
         for field in ("source", "setpoint"):
             if values.get(field) in ("", None):
@@ -1152,7 +1170,8 @@ class Options(config_entries.OptionsFlow):
         key = self.room or uuid4().hex
         old = data["rooms"].get(key, {})
         if "model" in old and all(
-            old.get(f) == values.get(f) for f in ("sensor", "valve", "source")
+            old.get(f) == values.get(f)
+            for f in ("sensor", "valve", "more_valves", "source")
         ):
             values["model"] = old["model"]
         if "setpoint" in old and "setpoint" not in values and not values.get("source"):
@@ -1221,7 +1240,11 @@ class Options(config_entries.OptionsFlow):
     def legacy_defaults(self):
         switch, sensor = legacy.candidates(self.hass)[self.legacy]
         self.room, room = next(
-            ((k, r) for k, r in self.profile["rooms"].items() if r["valve"] == switch),
+            (
+                (k, r)
+                for k, r in self.profile["rooms"].items()
+                if switch in room_valves(r)
+            ),
             (None, {}),
         )
         self.key = self.bound().get(self.room)
@@ -1236,7 +1259,8 @@ class Options(config_entries.OptionsFlow):
             if registry and registry.platform == "homematicip_local"
             else "switch",
             **{k: v for k, v in room.items() if k not in ("source", "model")},
-            "valve": switch,
+            # A further valve of a room stays where it is.
+            "valve": room["valve"] if room else switch,
         }
         if sensor:
             defaults["sensor"] = sensor
@@ -1262,7 +1286,10 @@ class Options(config_entries.OptionsFlow):
             else:
                 # Validated: carry the learned model over and set an existing
                 # thermostat before the options reload the installation.
-                if room and all(room[f] == values.get(f) for f in ("sensor", "valve")):
+                if room and all(
+                    room.get(f) == values.get(f)
+                    for f in ("sensor", "valve", "more_valves")
+                ):
                     await self.hass.async_add_executor_job(
                         self.keep_history, room, values
                     )

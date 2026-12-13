@@ -77,6 +77,7 @@
           "circuit": "Circuit",
           "sensor": "Room temperature sensor",
           "valve": "Valve (on = opens)",
+          "more_valves": "Further valves of this room (optional)",
           "setpoint": "Temperature (°C)",
           "limit": "Valves that may be open at once on the manifold"
         },
@@ -99,6 +100,9 @@
               "source": "Only if another thermostat should provide the setpoint."
             }
           }
+        },
+        "data_description": {
+          "more_valves": "For rooms with several heating loops. All valves open and close together; each one counts on its own at the manifold and for the pump."
         }
       },
       "pump": {
@@ -283,6 +287,7 @@
           "circuit": "Circuit",
           "sensor": "Room temperature sensor",
           "valve": "Valve (on = opens)",
+          "more_valves": "Further valves of this room (optional)",
           "setpoint": "Temperature (°C)",
           "limit": "Valves that may be open at once on the manifold"
         },
@@ -303,6 +308,9 @@
               "extend": "Far below the setpoint the valve stays open anyway while no other room waits at the manifold."
             }
           }
+        },
+        "data_description": {
+          "more_valves": "For rooms with several heating loops. All valves open and close together; each one counts on its own at the manifold and for the pump."
         }
       },
       "rooms": {
@@ -408,7 +416,8 @@
       "invalid_days": "Choose at least one day.",
       "slots_or_schedule": "Use either an HA schedule or time windows.",
       "active_bindings": "The installation is under active control, so everything must be bound and present. Please check: {problem}",
-      "active_conflict": "The installation is under active control. Switch these thermostats off first, they still switch a valve: {problem}"
+      "active_conflict": "The installation is under active control. Switch these thermostats off first, they still switch a valve: {problem}",
+      "limit_below_valves": "The room has more valves than the manifold may open at once. Raise the limit of the circuit or choose fewer valves."
     },
     "abort": {
       "no_legacy": "No thermostat found that switches a valve.",

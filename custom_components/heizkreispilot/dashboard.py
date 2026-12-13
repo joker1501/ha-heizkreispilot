@@ -1,6 +1,6 @@
 """The installation as the dashboard card shows and changes it. No HA imports."""
 
-from .layout import BOOST_MINUTES, DAYS, require, valves_for
+from .layout import BOOST_MINUTES, DAYS, require, room_valves, valves_for
 
 # What the card may change. Which sensor, valve or thermostat belongs to a room
 # stays in the dialogs: those are checked against the running installation.
@@ -81,6 +81,7 @@ def describe(profile, find, thermostats, active):
                 "circuit": room["circuit"],
                 "climate": by_room.get(key),
                 "valve": room["valve"],
+                "valves": room_valves(room),
                 "decision": find("decision", key),
                 **rule_part(bound.get(key)),
             }
@@ -95,6 +96,7 @@ def describe(profile, find, thermostats, active):
                     "circuit": None,
                     "climate": rule["target"],
                     "valve": None,
+                    "valves": [],
                     "decision": None,
                     **rule_part(key),
                 }

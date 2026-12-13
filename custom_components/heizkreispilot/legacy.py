@@ -9,7 +9,7 @@ with switch.heizungsaktor_<room>; that naming counts as a binding as well.
 from homeassistant.components.climate.const import DATA_COMPONENT
 from homeassistant.helpers import entity_registry as er
 
-from .layout import DOMAIN
+from .layout import DOMAIN, room_valves
 
 PAIRS = (("climate.thermostat_ki_", "switch.heizungsaktor_"),)
 # Only a thermostat switched off no longer drives its heater.
@@ -60,7 +60,7 @@ def foreign_climates(hass):
 
 def conflicts(hass, profile):
     """Valves of the profile that another thermostat can still switch."""
-    valves = {r["valve"] for r in profile["rooms"].values()}
+    valves = {v for r in profile["rooms"].values() for v in room_valves(r)}
     found = {}
     for state in foreign_climates(hass):
         if state.state in RELEASED:

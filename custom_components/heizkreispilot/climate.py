@@ -11,7 +11,7 @@ from homeassistant.core import callback
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
 
-from .layout import DOMAIN
+from .layout import DOMAIN, room_valves
 from .runtime import celsius
 
 
@@ -65,7 +65,9 @@ class RoomClimate(RestoreClimate):
         self.rt.controls[self.key] = (self.hvac_mode, self.native_target_temperature)
         self.async_on_remove(
             async_track_state_change_event(
-                self.hass, [self.room["sensor"], self.room["valve"]], self.changed
+                self.hass,
+                [self.room["sensor"], *room_valves(self.room)],
+                self.changed,
             )
         )
 
@@ -85,10 +87,14 @@ class RoomClimate(RestoreClimate):
     def hvac_action(self):
         if self.hvac_mode == HVACMode.OFF:
             return HVACAction.OFF
-        valve = self.hass.states.get(self.room["valve"])
-        if valve is None or valve.state not in ("on", "off"):
+        # A room with several valves heats while any of them is open.
+        states = [self.hass.states.get(valve) for valve in room_valves(self.room)]
+        states = [state.state if state else None for state in states]
+        if "on" in states:
+            return HVACAction.HEATING
+        if any(state != "off" for state in states):
             return None
-        return HVACAction.HEATING if valve.state == "on" else HVACAction.IDLE
+        return HVACAction.IDLE
 
     def publish(self):
         self.rt.controls[self.key] = (self.hvac_mode, self.native_target_temperature)

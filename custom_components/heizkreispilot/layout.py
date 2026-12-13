@@ -41,6 +41,15 @@ HOLD_MINUTES = 120
 PLAN_FIELDS = ("people", "home_signal", "slots", "schedule", "device", "manual")
 
 
+# A room may have more than one loop at the manifold.
+MAX_ROOM_VALVES = 6
+
+
+def room_valves(room):
+    """All valves of a room; the first one names the room for the control."""
+    return [room["valve"], *room.get("more_valves", ())]
+
+
 def blank():
     return {"version": 1, "circuits": {}, "rooms": {}, "pumps": {}}
 
@@ -170,6 +179,7 @@ def validate(data):
                 "circuit",
                 "sensor",
                 "valve",
+                "more_valves",
                 "driver",
                 "source",
                 "extend",
@@ -185,6 +195,19 @@ def validate(data):
         require(r.get("circuit") in circuits, "invalid_circuit")
         entity(r.get("sensor"), "sensor")
         claim(entity(r.get("valve"), "switch"))
+        if "more_valves" in r:
+            more = r["more_valves"]
+            require(
+                isinstance(more, list) and 0 < len(more) < MAX_ROOM_VALVES,
+                "invalid_profile",
+            )
+            for valve in more:
+                claim(entity(valve, "switch"))
+            # All valves of a room open together and each takes a place.
+            require(
+                len(more) < int(circuits[r["circuit"]].get("limit", 0)),
+                "limit_below_valves",
+            )
         if r.get("source"):
             claim(entity(r["source"], "climate"))
         require(r.get("driver") in ("homematic", "switch"), "invalid_driver")
@@ -399,7 +422,7 @@ def validate(data):
 def input_ids(profile):
     ids = {profile.get("outdoor"), profile.get("flow")}
     for r in profile["rooms"].values():
-        ids.update((r["sensor"], r["valve"], r.get("source")))
+        ids.update((r["sensor"], *room_valves(r), r.get("source")))
     for p in profile["pumps"].values():
         ids.update((p["entity"], p.get("mode"), p.get("control")))
         ids.update(p.get("measured_" + f) for f in ("flow", "head", "power", "rpm"))
@@ -408,7 +431,8 @@ def input_ids(profile):
 
 def valves_for(profile, pump):
     return [
-        r["valve"]
+        valve
         for r in profile["rooms"].values()
         if r["circuit"] in pump["circuits"]
+        for valve in room_valves(r)
     ]
