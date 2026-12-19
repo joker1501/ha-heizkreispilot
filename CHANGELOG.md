@@ -2,6 +2,16 @@
 
 Ältere Versionen stehen bei den [Releases auf GitHub](https://github.com/joker1501/ha-heizkreispilot/releases).
 
+## 0.10.1
+
+**Heizkörperthermostate bekommen seltener neue Sollwerte.** Das schont die Batterie.
+
+- Bei „Heizkörper nach Raumfühler regeln" sendet HeizkreisPilot eine Korrektur nicht mehr, wenn sie am Ventil nichts bewegt: Das Ventil ist vorher und nachher zu (Sollwert mindestens 1 °C unter der Temperatur am Thermostatkopf) oder vorher und nachher ganz offen (mindestens 2 °C darüber).
+- Ein neuer Raumsollwert, ein geöffnetes Fenster, ein Boost oder eine Änderung am Gerät wirken wie bisher sofort.
+- Am Gerät steht in dieser Zeit der zuletzt gesendete Wert. Der Sensor „Korrigierter Heizkörper-Sollwert" zeigt weiter den berechneten Wert.
+
+Am Regelverhalten ändert sich nichts.
+
 ## 0.10.0
 
 **Mehrere Ventile in einem Raum.** Raum → **Name, Fühler & Ventil** → **Weitere Ventile dieses Raums**.

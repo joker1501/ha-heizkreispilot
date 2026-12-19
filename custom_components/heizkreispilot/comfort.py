@@ -19,7 +19,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .layout import BOOST_MAX_MINUTES, BOOST_MINUTES, DAYS, HOLD_MINUTES
-from .radiator import Radiator
+from .radiator import Radiator, valve_unmoved
 
 _LOGGER = logging.getLogger(__name__)
 # Rule inputs that change the target. A change is evaluated after a short pause,
@@ -659,6 +659,22 @@ class ComfortProfiles:
             now = time.monotonic()
             if radiator:
                 # A new setpoint, reason or control mode is sent at once.
+                head = report.get("radiator_head_celsius")
+                if (
+                    self.last_phase.get(key) == context
+                    and report["radiator_control"] == "correction"
+                    and head is not None
+                    and valve_unmoved(
+                        head,
+                        TemperatureConverter.convert(
+                            actual, unit, UnitOfTemperature.CELSIUS
+                        ),
+                        report["radiator_command_celsius"],
+                    )
+                ):
+                    # The valve stays closed, or fully open, either way: a
+                    # correction that moves nothing is not sent to the device.
+                    return dict(report, output="held")
                 if (
                     previous != value
                     and self.last_phase.get(key) == context

@@ -623,6 +623,75 @@ class HABoundaryTests(unittest.IsolatedAsyncioTestCase):
         await fresh.load()
         self.assertEqual(fresh.radiator.offset, {"r": 0.6})
 
+    async def test_radiator_correction_that_moves_no_valve_is_not_sent(self):
+        manager = self.rt.comfort
+        clock = self.enterContext(
+            patch(manager.__class__.__module__ + ".time.monotonic", return_value=1000)
+        )
+        self.state("sensor.room", "22.9", unit="°C")
+        self.state("climate.trv", "heat")
+        self.states["sensor.room"].last_updated = datetime.now(timezone.utc)
+        trv = self.states["climate.trv"].attributes
+        trv.update(
+            current_temperature=24.5,
+            temperature=24,
+            min_temp=5,
+            max_temp=30,
+            target_temp_step=0.5,
+        )
+        rule = {
+            "target": "climate.trv",
+            "home": 22,
+            "radiator": {"sensor": "sensor.room"},
+        }
+        manager.rules = {"r": rule}
+
+        async def step(head, seconds=200):
+            clock.return_value += seconds
+            trv["current_temperature"] = head
+            report = await manager.apply("r", rule)
+            return report["output"], report["radiator_command_celsius"]
+
+        # The first command of a setpoint is always sent.
+        await manager.apply("r", rule)
+        self.assertEqual(self.calls[-1][2]["temperature"], 22.5)
+        trv["temperature"] = 22.5
+        # Warmer head, higher command, still far below it: the valve is closed
+        # either way and the thermostat is left alone.
+        self.assertEqual(await step(25.5), ("held", 23.5))
+        self.assertEqual(await step(26.0), ("held", 24.0))
+        self.assertEqual(len(self.calls), 1)
+        # Near the head temperature a correction counts again.
+        self.assertEqual((await step(23.0))[0], "awaiting_feedback")
+        self.assertEqual(self.calls[-1][2]["temperature"], 21.0)
+        trv["temperature"] = 21.0
+        # A new setpoint is sent at once, also with a closed valve.
+        self.assertEqual((await step(25.5))[0], "held")
+        rule["home"] = 20
+        await step(25.5, seconds=1)
+        self.assertEqual(self.calls[-1][2]["temperature"], 19.5)
+        self.assertEqual(len(self.calls), 3)
+        # A cold room: far above the head the valve is fully open either way.
+        trv["temperature"] = 19.5
+        rule["home"] = 22
+        self.state("sensor.room", "20.0", unit="°C")
+        self.states["sensor.room"].last_updated = datetime.now(timezone.utc)
+        await step(20.5)
+        self.assertEqual(self.calls[-1][2]["temperature"], 24.5)
+        trv["temperature"] = 24.5
+        self.assertEqual(await step(20.0), ("held", 24.0))
+        self.assertEqual(len(self.calls), 4)
+        self.assertFalse(ISSUES.get("setpoint_rejected_r"))
+        # An open window sends its own setpoint, however warm the head is.
+        rule.update(windows=["binary_sensor.w"], window_temp=12, window_minutes=0)
+        self.state("binary_sensor.w", "on")
+        trv["temperature"] = 12.5
+        self.assertEqual((await step(26.0))[0], "awaiting_feedback")
+        self.assertEqual(self.calls[-1][2]["temperature"], 12)
+        sent = len(self.calls)
+        self.assertEqual((await step(26.0))[0], "awaiting_feedback")
+        self.assertEqual(len(self.calls), sent + 1)
+
     async def test_alarms_are_repair_issues_that_leave_with_their_cause(self):
         note = "persistent_notification/"
         before = len(self.calls)

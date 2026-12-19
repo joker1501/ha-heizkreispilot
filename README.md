@@ -2,7 +2,7 @@
 
 HeizkreisPilot regelt wassergeführte Fußbodenheizungen in Home Assistant. Lege für jeden Verteiler einen Heizkreis und für jeden Raum einen Temperatursensor und ein schaltbares Ventil an. Eine Pumpe kann einen oder mehrere Heizkreise versorgen. Räume, Heizkreise und Pumpen werden in der HA-Oberfläche hinzugefügt, bearbeitet und entfernt.
 
-**Stand 0.10.0.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
+**Stand 0.10.1.** Die Integration startet im Beobachtungsmodus. Die Raumregler berechnen ihre Vorschläge aus den gemeldeten Zuständen, während bestehende Regler die Anlage bedienen können. Ein Vorschlag beschreibt eine mögliche Aktion. Die Wirkung anderer Schaltfolgen lässt sich damit nicht messen.
 
 ## Installation
 
@@ -80,6 +80,8 @@ Im Menü eines Heizkörperthermostats wählst du unter **Heizkörper nach Raumf�
 Die Korrektur hat zwei Teile. Der erste gleicht sofort aus, was der Fühler im Thermostatkopf wärmer oder kälter misst als der Raumfühler. Der zweite lernt die bleibende Abweichung: Liegt der Raum in der Nähe des Sollwerts dauerhaft darunter oder darüber, verschiebt HeizkreisPilot den Gerätesollwert langsam nach (höchstens ±2 °C, etwa 1 °C pro Stunde bei 1 °C Abweichung), bis der Raumfühler den Sollwert trifft. Während eines Aufheizens oder Abkühlens, an der Korrekturgrenze und bei ganz geschlossenem oder ganz offenem Ventil lernt er nicht. Der gelernte Wert steht als Attribut `radiator_offset_celsius` am korrigierten Heizkörper-Sollwert und bleibt über einen Neustart erhalten.
 
 Damit Funkthermostate nicht ständig neue Sollwerte bekommen, bleibt ein gesendeter Wert stehen, solange der berechnete Wert weniger als 0,7 Schritte davon abweicht, und zwischen zwei Korrekturen liegen mindestens drei Minuten. Ein neuer Raumsollwert, ein geöffnetes Fenster oder ein Boost wirken sofort.
+
+Eine Korrektur, die am Ventil nichts bewegt, wird nicht gesendet: Liegen der Sollwert am Gerät und der neu berechnete Wert beide mindestens 1 °C unter der Temperatur am Thermostatkopf, ist das Ventil in beiden Fällen zu; liegen beide mindestens 2 °C darüber, ist es in beiden Fällen ganz offen. Das schont die Batterie. Am Gerät steht dann der zuletzt gesendete Wert, der **korrigierte Heizkörper-Sollwert** zeigt weiter den berechneten. Sobald eine Korrektur das Ventil wieder bewegen würde, wird sie gesendet.
 
 Die Geräteseite zeigt den Raum-Sollwert und, unter **Diagnose**, den **korrigierten Heizkörper-Sollwert** als getrennte Entitäten. Die Attribute des korrigierten Heizkörper-Sollwerts erfassen den Raumwert, den Thermostatwert und den Grund der Korrektur. Ein ungültiger oder zu alter Raumwert lässt den Regler auf den normalen Profilsollwert zurückfallen. Als zu alt gilt ein Wert nach 180 Minuten ohne Meldung des Fühlers (unter **Erweitert** einstellbar), weil viele Funkfühler nur bei einer Änderung senden. Die Fensterregel verwendet direkt den Lüftungssollwert. Am Heizkörper muss **Heizen** aktiv sein.
 

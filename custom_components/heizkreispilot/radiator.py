@@ -31,6 +31,14 @@ LEARN_QUIET = 0.05
 VALVE_CLOSED, VALVE_OPEN = -1.0, 2.0
 
 
+def valve_unmoved(head, current, wanted):
+    """Whether a thermostat valve is closed, or fully open, at both setpoints."""
+    return (
+        max(current, wanted) <= head + VALVE_CLOSED
+        or min(current, wanted) >= head + VALVE_OPEN
+    )
+
+
 def corrected_target(target, room, head, band, limit, learned=0.0):
     """Compensate the head temperature and close harder above the comfort band."""
     error = target - room
